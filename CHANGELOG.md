@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.3
+
+### Cambiado
+
+- Las notificaciones salen en Smooth desde el inicio. Si ya las habías configurado, se respeta lo que elegiste.
+- Para que no salgan también las de Windows, enciende «No molestar» en Windows. Smooth te lleva ahí desde Settings > Notifications.
+
 ## 0.7.2
 
 ### Nuevo

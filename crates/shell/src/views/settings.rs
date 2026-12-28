@@ -348,7 +348,8 @@ fn rows(l: &mut List, p: Page) {
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            l.button("¿También te salen los avisos de Windows?", "Enciende allí «No molestar»: seguirán llegando a Smooth", tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            l.note("No apagues «Notificaciones» en Windows: dejarían de llegar también a Smooth.");
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));

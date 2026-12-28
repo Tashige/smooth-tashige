@@ -286,6 +286,8 @@ pub struct Alerts {
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
+    /// Settings from before notifications were on from the start do not have this.
+    pub from_the_start: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -386,7 +388,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, auto_lyrics: true, music_bottom: true, reading_enabled: true, large_lyrics: true, timer: true, stash: true, todo: true, notifications: false, calendar: true, focus_minutes: 25 }
+        Self { media: true, auto_lyrics: true, music_bottom: true, reading_enabled: true, large_lyrics: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -401,7 +403,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: false, whatsapp_preview: false, codes: false, seconds: 6, agents: Agents::Off, shots: false, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, whatsapp_preview: false, codes: false, seconds: 6, agents: Agents::Off, shots: false, muted: vec![], from_the_start: true }
     }
 }
 impl Default for Games {
@@ -461,6 +463,12 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
         };
+        // They used to be off, and nobody was told. Whoever has chosen any of them since keeps that choice.
+        let old = t.get("alerts").and_then(|a| a.as_table()).is_some_and(|a| !a.contains_key("from_the_start"));
+        if old && !c.reads_notifications() {
+            (c.alerts.in_pill, c.home.notifications) = (true, true);
+        }
+        c.alerts.from_the_start = true;
         c.repair();
         c
     }
@@ -506,6 +514,23 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notifications_are_on_unless_somebody_chose() {
+        let of = |t: &str| {
+            let c = Config::parse(t);
+            (c.alerts.in_pill, c.home.notifications)
+        };
+        assert_eq!(of(""), (true, true));
+        // As it was written before, with nothing chosen.
+        assert_eq!(of("[home]\nnotifications = false\n[alerts]\nin_pill = false\ncodes = false\n"), (true, true));
+        // One of them was wanted, so the other was left off on purpose.
+        assert_eq!(of("[home]\nnotifications = false\n[alerts]\nin_pill = true\n"), (true, false));
+        assert_eq!(of("[home]\nnotifications = false\n[alerts]\nin_pill = false\ncodes = true\n"), (false, false));
+        // Switched off since: that stays, also after it was saved and read again.
+        let mut c = Config::default();
+        (c.alerts.in_pill, c.home.notifications) = (false, false);
+        assert_eq!(of(&toml::to_string_pretty(&c).unwrap()), (false, false));
+    }
     #[test]
     fn whatsapp_preview_round_trip() {
         let mut cfg = Config::parse("[alerts]\nin_pill = true");
@@ -639,7 +664,8 @@ mod tests {
 #[test]
 fn offline_preferences() {
     for c in [Config::default(), Config::parse("[feeds]\ngithub = 'demo'")] {
-        assert!(!c.feeds.clipboard && !c.feeds.screen_time && !c.reads_notifications());
+        assert!(!c.feeds.clipboard && !c.feeds.screen_time);
+        assert!(c.alerts.in_pill && c.home.notifications && !c.alerts.whatsapp_preview);
         assert!(!c.alerts.shots && !c.search.recent && c.general.updates);
         assert!(!c.ai.t3 && !c.ai.claude && !c.ai.codex);
     }
