@@ -523,6 +523,9 @@ fn claude_app_file() -> Option<Dated> {
     let files = editions.chain(dir("APPDATA").map(|d| d.join("Claude"))).map(|d| d.join(NAME));
     files.filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f))).max_by_key(|f| f.0)
 }
+pub fn claude_stamp() -> (Option<(std::time::SystemTime, PathBuf)>, Option<std::time::SystemTime>) {
+    (claude_app_file(), claude_file().metadata().and_then(|m| m.modified()).ok())
+}
 fn claude_app(f: Dated) -> Option<Plan> {
     // It is written a few times an hour and looked at more often.
     static KEPT: Mutex<Option<(Dated, String)>> = Mutex::new(None);

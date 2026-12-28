@@ -73,6 +73,7 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    ClaudeStamp,
     Agents,
     /// Is there a new version?
     Update,
@@ -178,6 +179,7 @@ pub struct App {
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
+    claude_stamp: (Option<(std::time::SystemTime, std::path::PathBuf)>, Option<std::time::SystemTime>),
     agents_at: Option<(u64, std::time::SystemTime)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
@@ -307,6 +309,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
+            claude_stamp: (None, None),
             agents_at: None,
             hover: None,
             pointer: None,
@@ -372,7 +375,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::ClaudeStamp, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -757,6 +760,16 @@ impl App {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
                     self.after(Tick::Github, 60 * 60_000);
+                }
+            }
+            Tick::ClaudeStamp => {
+                if self.st.cfg.ai.claude {
+                    let stamp = jobs::claude_stamp();
+                    if stamp != self.claude_stamp {
+                        self.claude_stamp = stamp;
+                        self.after(Tick::Limits, 350);
+                    }
+                    self.after(Tick::ClaudeStamp, 5000);
                 }
             }
             Tick::Limits => {
@@ -2430,6 +2443,9 @@ impl App {
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
+        }
+        if was.ai.claude != now.ai.claude {
+            self.after(Tick::ClaudeStamp, 0);
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);

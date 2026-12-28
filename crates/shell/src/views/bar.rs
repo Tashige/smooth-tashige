@@ -99,7 +99,26 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let all: Vec<_> = on_bar(st).map(|(p, w)| {
+                let show = |v| percent(st.cfg.ai.shown(v / 100.0));
+                if p.id != "claude" {
+                    return format!("{} {}", p.name, show(w.used));
+                }
+                let now = utc(st);
+                let mut parts = vec![p.name.clone()];
+                for (length, label) in [(18000, "5h"), (604800, "7d")] {
+                    if let Some(win) = p.windows.iter().find(|v| v.length == length && v.label.is_empty()) {
+                        parts.push(format!("{label} {}", show(win.current(now).used)));
+                    }
+                }
+                if parts.len() == 1 {
+                    parts.push(show(w.used));
+                }
+                if now - p.seen >= 60 {
+                    parts.push(tr("Last seen {} ago").replace("{}", &span(now - p.seen)));
+                }
+                parts.join(" · ")
+            }).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
