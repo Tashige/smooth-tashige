@@ -270,6 +270,20 @@ fn rows(l: &mut List, p: Page) {
                 if c.bar.pin_music {c.bar.above_fullscreen=false;}
             });
             if cfg.bar.pin_music {
+                let mut monitors = Vec::new();
+                for (name, primary) in &st.music_displays {
+                    let label = name.strip_prefix(r"\\.\DISPLAY").unwrap_or(name);
+                    let selected = cfg.bar.music_on(name, *primary);
+                    let display = name.clone();
+                    monitors.push((label.to_string(), selected, Act::Set(Rc::new(move |c| c.bar.music_display = Some(display.clone())))));
+                }
+                let active = monitors.iter().find(|(_,on,_)| *on).map(|(n,_,_)| format!("Monitor {n} · Solo al fijar la música")).unwrap_or_else(|| "Monitor desconectado · Elige otro".into());
+                if !monitors.is_empty() {
+                    l.choose("Monitor de la música", &active, &monitors);
+                }
+                if cfg.bar.music_display.is_some() {
+                    l.button("Seguir la pantalla principal", "", "Usar principal", Act::Set(Rc::new(|c| c.bar.music_display=None)));
+                }
                 l.toggle("Clics a través de la música", "En pantalla completa. Mantén Ctrl para tocarla o moverla", cfg.bar.click_through, |c| c.bar.click_through ^= true);
                 l.toggle("Mover la música", "Arrástrala en pantalla completa. Al salir vuelve a la barra", cfg.bar.move_pill, |c| c.bar.move_pill ^= true);
                 if cfg.bar.pill_place().is_some() {

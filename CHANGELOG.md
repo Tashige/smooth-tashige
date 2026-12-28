@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.8
+
+### Nuevo
+
+- En Ajustes > Barra puedes elegir un solo monitor para la música fijada sobre juegos y videos a pantalla completa. Por defecto sigue a la pantalla principal.
+- Si eliges un monitor y lo desconectas, la música fijada queda oculta hasta que vuelva o elijas otro. Las barras del escritorio y los avisos conservan su funcionamiento habitual.
+
 ## 0.7.7
 
 ### Nuevo

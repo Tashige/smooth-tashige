@@ -449,6 +449,7 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    pub music_displays: Vec<(String,bool)>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -533,6 +534,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            music_displays: Vec::new(),
             claude_ready: false,
             autostart: false,
         }

@@ -198,6 +198,8 @@ pub struct Bar {
     pub above_fullscreen: bool,
     /// Keep the music pill alone visible when the rest of the bar is hidden.
     pub pin_music: bool,
+    /// Windows display name, or the primary display when not explicitly selected.
+    pub music_display: Option<String>,
     /// The pill can be dragged anywhere while something is full screen.
     pub move_pill: bool,
     /// Where the middle of the pill is while something is full screen, as parts of the screen's
@@ -235,6 +237,10 @@ impl Bar {
 }
 
 impl Bar {
+    /// Only pin music on the chosen display, leaving regular bars alone.
+    pub fn music_on(&self, display: &str, primary: bool) -> bool {
+        self.pin_music && self.music_display.as_deref().map_or(primary, |name| name.eq_ignore_ascii_case(display))
+    }
     /// Where the pill was taken to, if it may be anywhere but on the edge.
     pub fn pill_place(&self) -> Option<[f32; 2]> {
         self.pill_at.filter(|_| self.move_pill)
@@ -374,6 +380,7 @@ impl Default for Bar {
             reserve_space: true,
             above_fullscreen: false,
             pin_music: false,
+            music_display: None,
             move_pill: true,
             pill_at: None,
             click_through: true,
@@ -542,6 +549,21 @@ mod tests {
         cfg.alerts.whatsapp_preview = true;
         let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
         assert!(saved.alerts.whatsapp_preview && saved.alerts.in_pill);
+    }
+    #[test]
+    fn pinned_music_only_on_selected_display() {
+        let mut c = Config::parse("[bar]\npin_music = true");
+        let names = [r"\\.\DISPLAY1", r"\\.\DISPLAY2", r"\\.\DISPLAY3"];
+        assert!(c.bar.music_on(names[0],true));
+        assert!(!c.bar.music_on(names[1],false));
+        c.bar.music_display = Some(names[1].into());
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(saved.bar.music_on(name,i==0),i==1);
+        }
+        assert!(!saved.bar.music_on(names[2], true));
+        c.bar.pin_music=false;
+        assert!(!c.bar.music_on(names[1],false));
     }
     #[test]
     fn music_pin_is_opt_in_and_independent_of_bar_position() {

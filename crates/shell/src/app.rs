@@ -1365,6 +1365,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.st.music_displays = self.screens.iter().map(|s| (s.m.name.clone(), s.m.primary)).collect();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1665,7 +1666,7 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
-        let music_pinned=self.st.cfg.bar.pin_music && !self.run.trial && self.st.pill()==Pill::Media && self.st.track.as_ref().is_some_and(|t|t.playing);
+        let playing_music=!self.run.trial && self.st.pill()==Pill::Media && self.st.track.as_ref().is_some_and(|t|t.playing);
         let alert_pinned=!self.run.trial && !self.quiet() && matches!(self.st.pill(),Pill::Code | Pill::Toast);
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
@@ -1673,6 +1674,7 @@ impl App {
             let floated = self.screens[n].floats();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
+            let music_pinned = playing_music && self.st.cfg.bar.music_on(&s.m.name, s.m.primary);
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
@@ -2390,6 +2392,9 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        }
+        if was.bar.music_display != now.bar.music_display {
+            self.aside();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

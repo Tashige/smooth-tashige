@@ -1027,6 +1027,18 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 mod tests {
     use super::*;
     #[test]
+    fn fullscreen_music_on_one_display_only() {
+        let mut cfg = smooth_core::config::Config::default();
+        cfg.bar.pin_music = true;
+        cfg.bar.music_display = Some(r"\\.\DISPLAY1".into());
+        for i in 1..=3 {
+            let music = cfg.bar.music_on(&format!(r"\\.\DISPLAY{i}"), i == 1);
+            let scene = Scene::default();
+            assert_eq!(Side::for_bar(scene,true,music), if i==1 { Side::Pill } else { Side::Gone });
+            assert_eq!(Side::for_bar(scene,false,music), Side::Here);
+        }
+    }
+    #[test]
     fn fullscreen_and_pinned_music() {
         let hover=Scene{revealed:true,news:true,..Default::default()};
         assert_eq!(Side::for_bar(hover,true,false),Side::Gone);
