@@ -88,6 +88,49 @@ pub struct Todo {
 pub struct OwnEvent {
     pub title: String,
     pub start: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm: Option<Alarm>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Alarm {
+    pub lead: u16,
+    pub sounds: [String; 2],
+    pub warned: bool,
+    pub rang: bool,
+}
+
+impl Alarm {
+    // Local wall clock, as used by the calendar. Never replay an old alarm after a reboot.
+    pub fn due(&mut self, start: i64, now: i64) -> Option<usize> {
+        if self.rang { return None; }
+        let delta = start.saturating_sub(now);
+        if delta <= 0 {
+            self.rang = true;
+            return (delta > -300).then_some(1);
+        }
+        if self.lead > 0 && !self.warned && delta <= i64::from(self.lead) * 60 {
+            self.warned = true;
+            return Some(0);
+        }
+        None
+    }
+}
+
+#[test]
+fn alarm_once_per_stage_across_midnight_and_restart() {
+    let mut a = Alarm {lead: 37, ..Default::default()};
+    assert_eq!(a.due(86400, 84179), None);
+    assert_eq!(a.due(86400, 84180), Some(0));
+    let mut b: Alarm = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+    assert_eq!(b.due(86400, 85000), None);
+    assert_eq!(b.due(86400, 86401), Some(1));
+    assert_eq!(b.due(86400, 86402), None);
+    assert_eq!(Alarm::default().due(0, 301), None);
+    assert_eq!(Alarm::default().due(600, 599), None);
+    assert_eq!(Alarm::default().due(600, 600), Some(1));
+    let old: OwnEvent = serde_json::from_str(r#"{"title":"Old","start":0}"#).unwrap();
+    assert!(old.alarm.is_none());
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

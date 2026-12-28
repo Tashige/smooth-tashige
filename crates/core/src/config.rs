@@ -255,6 +255,7 @@ pub struct Home {
     pub media: bool,
     pub auto_lyrics: bool,
     pub music_bottom: bool,
+    pub alarm_24h: bool,
     pub reading_enabled: bool,
     pub large_lyrics: bool,
     pub timer: bool,
@@ -399,7 +400,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, auto_lyrics: true, music_bottom: true, reading_enabled: true, large_lyrics: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, auto_lyrics: true, music_bottom: true, alarm_24h: false, reading_enabled: true, large_lyrics: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {

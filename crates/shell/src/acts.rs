@@ -252,8 +252,16 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::DiscordOpen(id, args) => {
+                if self.st.notes.iter().find(|n| n.id == id).is_some_and(|n| n.discord_args.as_ref() == Some(&args)) {
+                    self.dismiss(id);
+                }
+                self.expect();
+                self.close(false);
+                notify::open_discord(args);
+            }
             Act::NoteOpen(id) => {
-                let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+                let note = self.st.notes.iter().find(|n| n.id == id).or_else(|| self.st.toast.as_ref().filter(|t| t.note.id == id).map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
@@ -285,6 +293,70 @@ impl App {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
+            Act::AlarmMonth(month) => {
+                self.set_field(None);
+                self.st.alarm_month = month;
+                self.dirty |= topic::VIEW;
+            }
+            Act::AlarmDate(day) => {
+                self.st.alarm_month = None;
+                self.st.alarm_day = Some(day);
+                self.st.alarm_error.clear();
+                self.dirty |= topic::VIEW;
+            }
+            Act::AlarmPm(pm) => {
+                self.st.alarm_pm = pm;
+                self.st.alarm_error.clear();
+                self.dirty |= topic::VIEW;
+            }
+            Act::AlarmFormat(h24) => {
+                let from = self.st.cfg.home.alarm_24h;
+                if from != h24 {
+                    self.set_field(None);
+                    self.st.alarm_error.clear();
+                    let time = self.st.draft(Field::AlarmTime);
+                    if !time.trim().is_empty() {
+                        match crate::reminders::convert(time, from, self.st.alarm_pm) {
+                            Ok((time, pm)) => {
+                                self.st.drafts.insert(Field::AlarmTime,TextBox::new(&time));
+                                self.st.alarm_pm = pm;
+                            }
+                            Err(e) => {
+                                self.st.alarm_error=e.into();
+                                self.dirty |= topic::VIEW;
+                                return;
+                            }
+                        }
+                    }
+                    self.set(|c| c.home.alarm_24h = h24);
+                }
+            }
+            Act::AlarmForm(on) => {
+                self.st.alarm_month = None;
+                self.st.alarm_pm = smooth_core::date::minutes(self.st.now) >= 720;
+                self.st.alarm_error.clear();
+                self.st.alarm_day=on.then_some(self.st.day);
+                if !on {
+                    self.st.alarm_sounds=Default::default();
+                    for f in [Field::AlarmName, Field::AlarmTime, Field::AlarmLead] {self.st.drafts.remove(&f);}
+                }
+                self.set_field(on.then_some(Field::AlarmName));
+                self.dirty|=topic::VIEW;
+            }
+            Act::AlarmLead(m) => {
+                self.st.drafts.insert(Field::AlarmLead,TextBox::new(&m.to_string()));
+                self.st.alarm_error.clear();
+                self.dirty|=topic::EDIT;
+            }
+            Act::AlarmPick(i) => {
+                let link=self.link.clone();
+                util::thread("choose-wav",move||link.send(jobs::Msg::AlarmSound(i,crate::pick::choose(true))));
+            }
+            Act::AlarmDefault(i) => {
+                self.st.alarm_sounds[i].clear();
+                self.dirty|=topic::VIEW;
+            }
+            Act::AlarmPreview(i) => crate::reminders::play(i,&self.st.alarm_sounds[i]),
             Act::EventDelete(i) => {
                 if i < self.st.own.len() {
                     self.st.own.remove(i);
@@ -563,7 +635,7 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
     }
-    fn events_changed(&mut self) {
+    pub fn events_changed(&mut self) {
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::AGENDA;
@@ -578,6 +650,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::AlarmName | Field::AlarmTime | Field::AlarmLead => {
+                if let Err(e)=self.create_alarm() {
+                    self.st.alarm_error=e.into();
+                    self.dirty|=topic::VIEW;
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -590,7 +668,7 @@ impl App {
                         self.todos_changed();
                     }
                     (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)), alarm: m.filter(|v| day.at(*v)>util::local_now()).map(|_|Default::default()) });
                         self.events_changed();
                         if f == Field::Todo {
                             self.st.day = day;

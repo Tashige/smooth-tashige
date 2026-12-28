@@ -105,6 +105,9 @@ pub enum Field {
     Search,
     Todo,
     Agenda,
+    AlarmName,
+    AlarmTime,
+    AlarmLead,
     Timer,
     WifiPassword,
     Town,
@@ -149,6 +152,30 @@ pub enum Claude {
     Off,
     App,
     Code,
+}
+
+impl Act {
+    /// Bind the destination while drawing, before another notification can replace it.
+    pub fn notification(n: &os::notify::Note) -> Self {
+        if n.aumid.eq_ignore_ascii_case(os::notify::DISCORD) {
+            if let Some(args) = &n.discord_args {
+                return Self::DiscordOpen(n.id, args.clone());
+            }
+        }
+        Self::NoteOpen(n.id)
+    }
+}
+
+#[test]
+fn discord_click_keeps_original_chat_after_replacement() {
+    let mut n = os::notify::Note { id: 7, app: "Discord".into(), aumid: os::notify::DISCORD.into(),
+        title: "Same name".into(), body: String::new(), at: 0, face: None, link: None, discord_args: Some("first".into()) };
+    let click = Act::notification(&n);
+    n.discord_args = Some("second".into());
+    assert!(matches!(click, Act::DiscordOpen(7, a) if a == "first"));
+    assert!(matches!(Act::notification(&n), Act::DiscordOpen(7, a) if a == "second"));
+    n.discord_args = None;
+    assert!(matches!(Act::notification(&n), Act::NoteOpen(7)));
 }
 
 /// What happens when something is clicked.
@@ -200,6 +227,7 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    DiscordOpen(u32, String),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -207,6 +235,15 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    AlarmForm(bool),
+    AlarmMonth(Option<Date>),
+    AlarmDate(Date),
+    AlarmFormat(bool),
+    AlarmPm(bool),
+    AlarmLead(u16),
+    AlarmPick(usize),
+    AlarmPreview(usize),
+    AlarmDefault(usize),
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -418,6 +455,11 @@ pub struct State {
     pub weather_status: String,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub alarm_day: Option<Date>,
+    pub alarm_month: Option<Date>,
+    pub alarm_pm: bool,
+    pub alarm_sounds: [String; 2],
+    pub alarm_error: String,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -508,6 +550,7 @@ impl State {
             weather_status: String::new(),
             towns: vec![],
             events: vec![],
+            alarm_day: None, alarm_month: None, alarm_pm: false, alarm_sounds: Default::default(), alarm_error: String::new(),
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -744,7 +787,7 @@ mod tests {
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        let own = |title: &str, start| OwnEvent { title: title.into(), start };
+        let own = |title: &str, start| OwnEvent { title: title.into(), start, alarm: None };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));

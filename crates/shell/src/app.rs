@@ -632,6 +632,7 @@ impl App {
                     smooth_platform::banners::sync(true);
                 }
                 self.st.now = util::local_now();
+                if !self.run.trial { self.check_alarms(); }
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
@@ -1268,6 +1269,18 @@ impl App {
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
+            }
+            Msg::AlarmSound(i, file) => {
+                if self.st.alarm_day.is_some() && i<2 {
+                    if let Some(path)=file {
+                        if crate::reminders::valid(&path){
+                            self.st.alarm_sounds[i]=path;
+                            self.st.alarm_error.clear();
+                        } else { self.st.alarm_error="Selecciona un archivo WAV local.".into(); }
+                    }
+                    if self.panel()!=Some(&What::Home){self.open(What::Home,None,None);}
+                    self.dirty|=topic::VIEW;
+                }
             }
             Msg::ReleaseHint(newer) => {
                 if self.st.cfg.general.updates && self.st.update.newer().is_none() {
@@ -1956,7 +1969,7 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
-                self.st.day = self.st.today();
+                self.st.day = self.st.alarm_day.unwrap_or_else(|| self.st.today());
                 self.st.now = util::local_now();
             }
             What::Quick(q) => {
@@ -2132,7 +2145,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, discord_args: None, link: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2218,7 +2231,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, discord_args: None, link: None });
                 }
             }
         }
@@ -2632,7 +2645,7 @@ mod tests {
 
 #[test]
 fn whatsapp_private_preview() {
-    let mut n = notify::Note { id: 1, app: "Brave".into(), aumid: "Brave".into(), title: "Ana: secreto".into(), body: "Código 123456\nweb.whatsapp.com".into(), at: 0, face: None, link: None };
+    let mut n = notify::Note { id: 1, app: "Brave".into(), aumid: "Brave".into(), title: "Ana: secreto".into(), body: "Código 123456\nweb.whatsapp.com".into(), at: 0, face: None, discord_args: None, link: None };
     n.hide_message();
     assert!(n.whatsapp() && n.body.is_empty());
     assert_eq!(n.title, "Ana");

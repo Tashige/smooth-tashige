@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.10
+
+### Nuevo
+
+- Pulsa Recordar en el calendario para elegir el día y la hora. Puedes usar AM y PM o el formato de 24 horas. Smooth guarda tu preferencia.
+- Recibe un aviso en la isla 10, 30 o los minutos que elijas antes del evento. Al llegar la hora sonará la alarma. Puedes probar y elegir un archivo WAV distinto para cada aviso.
+- Los recordatorios se guardan en tu PC. Para que suenen a tiempo, mantén Smooth abierto y el equipo despierto.
+- Al pulsar la fecha o la hora de la barra se abre el panel de Wi-Fi y volumen, que ahora también muestra la fecha y la hora.
+- Si Discord incluye el destino del chat en la notificación, Smooth intenta abrirlo al pulsar el aviso en la isla o en el historial.
+
 ## 0.7.9
 
 ### Nuevo

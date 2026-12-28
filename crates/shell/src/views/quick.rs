@@ -55,7 +55,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            60.0 + PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Accessories => (128.0 + 80.0 * accessory_count(st).max(1) as f32).min(528.0),
         Quick::Wifi | Quick::Bluetooth => 440.0,
@@ -159,6 +159,13 @@ pub fn mode_name(m: Mode) -> &'static str {
 
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let mut head = a.cut_top(50.);
+    let time = st.clock(smooth_core::date::minutes(st.now));
+    let w = ui.p.measure(&time, 26., 600) + 8.;
+    ui.right(&time, head.cut_right(w), 26., 600, c.text);
+    ui.text(&super::bar::greeting(st), head.cut_top(26.), 17., 600, c.text);
+    ui.text(&smooth_core::i18n::capital(&smooth_core::i18n::long_date(st.today())), head, 12.5, 400, c.dim);
+    a.cut_top(10.);
     let n = &st.net;
     let row = a.cut_top(62.0).columns(2, 8.0);
     let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };

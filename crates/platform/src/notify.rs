@@ -25,7 +25,37 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    pub discord_args: Option<String>,
 }
+pub const DISCORD: &str = "com.squirrel.Discord.Discord";
+
+fn discord_args(sender: &str, xml: &str) -> Option<String> {
+    sender.eq_ignore_ascii_case(DISCORD).then(|| smooth_core::toast::foreground_args(xml)).flatten()
+}
+
+#[test]
+fn only_discord_can_supply_discord_clicks() {
+    let xml = "<toast launch='chat'/>";
+    assert_eq!(discord_args(DISCORD, xml).as_deref(), Some("chat"));
+    assert_eq!(discord_args("browser", xml), None);
+}
+
+/// Use the same local handler as the Windows toast. No shell or URL parsing.
+pub fn open_discord(args: String) {
+    crate::util::thread("discord-click", move || {
+        use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
+        use windows::Win32::UI::Notifications::INotificationActivationCallback;
+        let clsid = GUID::from_u128(0x80756aee_2695_4667_b1e0_151aff3559b1);
+        let result = unsafe {
+            CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
+                .and_then(|handler| handler.Activate(&HSTRING::from(DISCORD), &HSTRING::from(args), &[]))
+        };
+        if result.is_err() {
+            crate::apps::launch(DISCORD, false);
+        }
+    });
+}
+
 impl Note {
     pub fn whatsapp(&self) -> bool {
         [&self.app, &self.aumid].iter().any(|s| s.to_ascii_lowercase().contains("whatsapp"))
@@ -88,6 +118,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
         out.push(Note {
             id: *id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
+            discord_args: discord_args(&sender, &xml),
             aumid: sender,
             title,
             body: lines.join("\n"),
@@ -121,6 +152,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        discord_args: None,
     })
 }
 

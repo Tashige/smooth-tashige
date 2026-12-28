@@ -79,6 +79,25 @@ fn is_link(s: &str) -> bool {
     named && !["file", "shell"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
 }
 
+/// Only the default foreground click, never a button or message text.
+pub fn foreground_args(xml: &str) -> Option<String> {
+    let rest = &xml[xml.find("<toast")? + 6..];
+    let tag = &rest[..end_of_tag(rest)?];
+    if !tag.starts_with(char::is_whitespace) || attr(tag, "activationType").is_some_and(|a| !a.eq_ignore_ascii_case("foreground")) {
+        return None;
+    }
+    attr(tag, "launch").filter(|a| !a.trim().is_empty() && a.len() <= 16384 && !a.contains('\0'))
+}
+
+#[test]
+fn native_click_uses_only_the_toast_destination() {
+    assert_eq!(foreground_args(r#"<toast launch="id=123&amp;msg=4"><text>other</text></toast>"#).as_deref(), Some("id=123&msg=4"));
+    assert_eq!(foreground_args("<toast activationType='foreground' launch='abc'/>").as_deref(), Some("abc"));
+    for xml in ["<toast><text>launch='x'</text></toast>", "<toast launch=''/>", "<toast activationType='protocol' launch='x'/>", "<toast><action arguments='x'/></toast>"] {
+        assert_eq!(foreground_args(xml), None);
+    }
+}
+
 fn attr(tag: &str, name: &str) -> Option<String> {
     let mut at = 0;
     loop {

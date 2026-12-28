@@ -42,6 +42,7 @@ fn agenda_height(st: &State) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
+    if st.alarm_day.is_some(){return (W,542.0_f32.min(ctx.h-24.));}
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
         if st.lyrics.expanded {return (W, (y+MEDIA+306.+PAD).min(ctx.h-24.));}
@@ -63,6 +64,7 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
     let mut a = ui.p.area().inset(PAD, PAD);
+    if let Some(day)=st.alarm_day {alarm_form(ui,a,day);return;}
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
@@ -399,7 +401,7 @@ pub fn body(ui: &mut Ui) {
             for n in &st.notes {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
+                ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::notification(n));
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
@@ -475,14 +477,19 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
-        let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
+        let alarm=own.and_then(|i|st.own.get(i)).and_then(|e|e.alarm.as_ref());
+        let all_day = alarm.is_none() && (end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0));
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.0);
-        let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
+        let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), if alarm.is_some() {st.cfg.home.alarm_24h} else {st.h24()}) };
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
+        }
+        if let Some(alarm)=alarm.filter(|a|!a.rang) {
+            ui.p.icon(g::BELL,r.cut_right(24.),13.,c.accent);
+            if alarm.lead>0 {ui.right(&format!("−{} min",alarm.lead),r.cut_right(74.),12.,400,c.dim);}
         }
         if i == 3 && list.len() > 4 {
             ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
@@ -495,7 +502,89 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
-    ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+    let mut row=a.cut_top(40.);
+    ui.button(row.cut_right(106.),Some(g::BELL),"Recordar",Kind::Normal,Act::AlarmForm(true));
+    row.cut_right(6.);
+    ui.field(row, Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+fn alarm_calendar(ui: &mut Ui, mut a: Rect, selected: smooth_core::date::Date, month: smooth_core::date::Date) {
+    let (st,c)=(ui.st,ui.c);
+    let today=st.today();
+    let mut top=a.cut_top(38.);
+    ui.icon_button(top.cut_left(38.).center(32.,32.),g::BACK,"Volver",Act::AlarmMonth(None));
+    top.cut_left(8.);
+    ui.text("Elegir fecha",top,19.,600,c.text);
+    a.cut_top(16.);
+    let mut nav=a.cut_top(42.);
+    ui.icon_button(nav.cut_right(40.).center(34.,34.),g::RIGHT,"Mes siguiente",Act::AlarmMonth(Some(month.add_months(1))));
+    ui.icon_button(nav.cut_right(40.).center(34.,34.),g::LEFT,"Mes anterior",Act::AlarmMonth(Some(month.add_months(-1))));
+    ui.text(&capital(&smooth_core::i18n::month_year(month)),nav.inset(8.,0.),17.,600,c.text);
+    let first=smooth_core::date::Date::new(month.y,month.m,1).week_start(st.cfg.general.week_starts_monday);
+    for (i,r) in a.cut_top(34.).columns(7,4.).into_iter().enumerate() {
+        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'),r,12.,600,c.dim);
+    }
+    let mut footer=a.cut_bottom(40.);
+    ui.button(footer.cut_right(116.),None,"Hoy",Kind::Normal,Act::AlarmDate(today));
+    ui.text(&capital(&long_date(selected)),footer.inset(6.,0.),13.,500,c.dim);
+    let height=(a.h-12.)/6.;
+    for week in 0..6 {
+        for (i,r) in a.cut_top(height).columns(7,4.).into_iter().enumerate() {
+            let d=first.add(week*7+i as i64);
+            let q=r.center(40.,height.min(40.));
+            let on=d==selected;
+            if on {ui.p.fill(q,13.,c.accent);}
+            else if d==today {ui.p.stroke(q,13.,1.6,c.accent);}
+            ui.center(&d.d.to_string(),q,14.,600,if on {c.on_accent} else if d<today || d.m!=month.m {c.faint} else {c.text});
+            if d>=today {ui.spot(q,&long_date(d),13.,Act::AlarmDate(d)).role=Role::Radio(on);}
+        }
+    }
+}
+fn alarm_form(ui:&mut Ui,mut a:Rect,day:smooth_core::date::Date) {
+    let (st,c)=(ui.st,ui.c);
+    if let Some(month)=st.alarm_month { alarm_calendar(ui,a,day,month); return; }
+    let mut header=a.cut_top(34.);
+    ui.icon_button(header.cut_right(36.).center(32.,32.),g::CLOSE,"Cancelar",Act::AlarmForm(false));
+    ui.text("Nuevo recordatorio",header,19.,600,c.text);
+    a.cut_top(12.);
+    ui.field(a.cut_top(40.),Field::AlarmName,"¿Qué quieres recordar?",Some(g::BELL),13.);
+    a.cut_top(10.);
+    ui.button(a.cut_top(40.),Some(g::CALENDAR),&capital(&long_date(day)),Kind::Normal,Act::AlarmMonth(Some(day)));
+    a.cut_top(10.);
+    let h24=st.cfg.home.alarm_24h;
+    let mut row=a.cut_top(40.);
+    ui.segments(row.cut_right(138.),&[("12 h".into(),!h24,Act::AlarmFormat(false)),("24 h".into(),h24,Act::AlarmFormat(true))]);
+    row.cut_right(10.);
+    if !h24 {
+        ui.segments(row.cut_right(122.),&[("AM".into(),!st.alarm_pm,Act::AlarmPm(false)),("PM".into(),st.alarm_pm,Act::AlarmPm(true))]);
+        row.cut_right(8.);
+    }
+    ui.field(row,Field::AlarmTime,if h24 {"18:30"}else{"6:30"},Some(g::CLOCK),14.);
+    a.cut_top(14.);
+    ui.text("Aviso previo  ·  minutos antes",a.cut_top(24.),13.,600,c.dim);
+    let mut row=a.cut_top(36.);
+    ui.field(row.cut_right(110.),Field::AlarmLead,"Otro (min)",None,13.);
+    row.cut_right(8.);
+    let lead=st.draft(Field::AlarmLead).trim();
+    let options=[("Sin aviso",0),("10 min",10),("30 min",30)].map(|(s,m)|(s.to_string(),lead.parse::<u16>().unwrap_or(0)==m,Act::AlarmLead(m)));
+    ui.segments(row,&options);
+    a.cut_top(14.);
+    for (i,label) in ["Sonido del aviso previo","Alarma a la hora indicada"].iter().enumerate() {
+        ui.text(label,a.cut_top(22.),13.,600,c.dim);
+        let mut row=a.cut_top(38.);
+        let path=&st.alarm_sounds[i];
+        let name=std::path::Path::new(path).file_name().and_then(|x|x.to_str()).unwrap_or(if i==0{"Calendario de Windows"}else{"Alarma 01"});
+        ui.icon_button(row.cut_right(36.).center(32.,32.),g::PLAY,"Escuchar",Act::AlarmPreview(i));
+        if !path.is_empty(){ui.icon_button(row.cut_right(34.).center(30.,30.),g::CLOSE,"Restablecer",Act::AlarmDefault(i));}
+        ui.button(row.cut_right(108.),None,"Elegir WAV",Kind::Normal,Act::AlarmPick(i));
+        ui.text(name,row.inset(5.,0.),13.,400,c.text);
+        a.cut_top(8.);
+    }
+    let mut bottom=a.cut_bottom(40.);
+    ui.button(bottom.cut_right(238.),Some(g::BELL),"Guardar recordatorio",Kind::Primary,Act::Submit(Field::AlarmName));
+    bottom.cut_right(8.);
+    ui.button(bottom,None,"Cancelar",Kind::Normal,Act::AlarmForm(false));
+    if st.alarm_error.is_empty(){ui.text("Hora local · Mantén Smooth abierto",a,12.,400,c.dim);}
+    else {ui.text(&st.alarm_error,a,12.,600,c.bad);}
 }
 fn spectrum(ui:&mut Ui,r:Rect){
     let tint=music_color(ui.st);
