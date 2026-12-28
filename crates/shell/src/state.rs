@@ -60,6 +60,8 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    MusicDisplay,
+    Resource(String, Vec<(isize, u32)>),
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -203,6 +205,7 @@ pub enum Act {
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
+    CloseResource(String, Vec<(isize, u32)>),
     Media(os::media::Cmd),
     Lyrics(bool),
     Sync(i64),
@@ -491,7 +494,7 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
-    pub music_displays: Vec<(String,bool)>,
+    pub music_displays: Vec<(String,bool,isize)>,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -676,6 +679,20 @@ impl State {
             own
         }
     }
+    pub fn shows_music(&self, monitor: isize) -> bool {
+        let Some(name) = self.cfg.bar.music_display.as_deref() else {
+            return self.music_displays.iter().find(|d| d.2 == monitor).map_or(monitor == self.main, |d| d.1);
+        };
+        if name == "*" { return true; }
+        self.music_displays.iter().find(|d| d.0.eq_ignore_ascii_case(name))
+            .map_or_else(|| self.music_displays.iter().any(|d| d.2 == monitor && d.1), |d| d.2 == monitor)
+    }
+    pub fn pill_on(&self, monitor: isize) -> Pill {
+        match self.pill() {
+            Pill::Media if !self.shows_music(monitor) => Pill::Idle,
+            other => other,
+        }
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let media = self.track.as_ref().filter(|t| !self.cfg.home.music_only_island || os::media::island_player(&t.app));
@@ -764,6 +781,17 @@ mod tests {
         assert_eq!(st.pill(), Pill::Media);
         st.cfg.home.music_only_island = true;
         st.track.as_mut().unwrap().app = "spotifast.exe".into();
+        st.music_displays = vec![("A".into(), false, 1), ("B".into(), true, 2)];
+        assert_eq!(st.pill_on(1), Pill::Idle);
+        assert_eq!(st.pill_on(2), Pill::Media);
+        st.cfg.bar.music_display = Some("a".into());
+        assert_eq!(st.pill_on(1), Pill::Media);
+        assert_eq!(st.pill_on(2), Pill::Idle);
+        st.cfg.bar.music_display = Some("*".into());
+        assert_eq!(st.pill_on(1), Pill::Media);
+        assert_eq!(st.pill_on(2), Pill::Media);
+        st.cfg.bar.music_display = Some("unplugged".into());
+        assert_eq!(st.pill_on(2), Pill::Media);
         assert_eq!(st.pill(), Pill::Media);
     }
     #[test]

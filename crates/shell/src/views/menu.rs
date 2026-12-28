@@ -33,6 +33,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Resource(exe, windows) => {
+            let mut rows = vec![i(QUESTION, &st.app_name(exe), Act::None)];
+            if windows.is_empty() {
+                rows.push(i(QUESTION, tr("No windows"), Act::None));
+            } else {
+                let label = if windows.len() == 1 { tr("Close") } else { tr("Close all windows") };
+                rows.push(bad(g::CLOSE, label, Act::CloseResource(exe.clone(), windows.clone())));
+            }
+            rows.push(i(NONE, tr("Cancel"), Act::None));
+            rows
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -101,6 +112,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
             v
+        }
+        Menu::MusicDisplay => {
+            let option = |label: &str, name: Option<String>| {
+                let checked = st.cfg.bar.music_display == name;
+                i(if checked { g::CHECK } else { NONE }, label,
+                    Act::Set(std::rc::Rc::new(move |c| c.bar.music_display = name.clone())))
+            };
+            let mut rows = vec![option("Principal", None), option("Todas", Some("*".into()))];
+            for (name, primary, _) in &st.music_displays {
+                let number = name.rsplit("DISPLAY").next().unwrap_or(name);
+                let suffix = if *primary { " · Principal" } else { "" };
+                rows.push(option(&format!("Monitor {number}{suffix}"), Some(name.clone())));
+            }
+            rows
         }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();

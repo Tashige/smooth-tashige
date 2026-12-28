@@ -474,7 +474,8 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             if dirty == topic::MUSIC_FRAME && self.repaint_music_only() {
-                self.demand();
+                // Only the playback clock changed. Leave unrelated timers and audio subscriptions alone.
+                self.schedule_music(false, self.st.track.as_ref().is_some_and(|t| t.playing));
             } else {
                 let dirty=if dirty & topic::MUSIC_FRAME!=0 {dirty | topic::MEDIA} else {dirty};
                 self.refresh(dirty);
@@ -499,7 +500,7 @@ impl App {
         }
         let mut label_changed=false;
         for screen in &mut self.screens {
-            if !screen.side.shows(Island::Pill) {continue;}
+            if !screen.side.shows(Island::Pill) || !self.st.shows_music(screen.m.id) {continue;}
             match screen.with(&self.st,self.motion,Slot::Bar(Island::Pill),|cx,s|s.music_frame(cx)) {
                 Some(Ok(Some(changed)))=>label_changed|=changed,
                 Some(Err(_)) | Some(Ok(None))=>return false,
@@ -513,6 +514,12 @@ impl App {
     fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
         for s in &mut self.screens {
+            // A playback tick can also update an open player on another display.
+            if dirty == (topic::MUSIC_FRAME | topic::MEDIA) && !self.st.shows_music(s.m.id)
+                && !self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id)
+            {
+                continue;
+            }
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
@@ -551,6 +558,19 @@ impl App {
     }
 
     /// Start and stop whatever costs something, depending on what is on show.
+    fn schedule_music(&mut self, home: bool, playing: bool) {
+        let music_visible=self.visible && playing && (!self.game || self.st.cfg.bar.pin_music)
+            && self.screens.iter().any(|s|s.side.shows(Island::Pill));
+        let media_pill=music_visible && self.st.pill()==Pill::Media
+            && self.screens.iter().any(|s| s.side.shows(Island::Pill) && self.st.shows_music(s.m.id));
+        if media_pill || (music_visible && home && self.st.cfg.home.media) {
+            let synced = !self.st.lyrics.lines.is_empty();
+            self.after(Tick::MusicFrame, if self.motion.reduced {120} else if synced && ((home && self.st.lyrics.expanded) || media_pill) {16} else if synced {25} else if home {65} else {180});
+        } else {
+            self.cancel(Tick::MusicFrame);
+        }
+    }
+
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -577,15 +597,7 @@ impl App {
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
-        let music_visible=self.visible && playing && (!self.game || self.st.cfg.bar.pin_music)
-            && self.screens.iter().any(|s|s.side.shows(Island::Pill));
-        let media_pill=music_visible && self.st.pill()==Pill::Media;
-        if media_pill || (music_visible && home && self.st.cfg.home.media) {
-            let synced = !self.st.lyrics.lines.is_empty();
-            self.after(Tick::MusicFrame, if self.motion.reduced {120} else if synced && ((home && self.st.lyrics.expanded) || media_pill) {16} else if synced {25} else if home {65} else {180});
-        } else {
-            self.cancel(Tick::MusicFrame);
-        }
+        self.schedule_music(home, playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
@@ -1409,7 +1421,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
-        self.st.music_displays = self.screens.iter().map(|s| (s.m.name.clone(), s.m.primary)).collect();
+        self.st.music_displays = self.screens.iter().map(|s| (s.m.name.clone(), s.m.primary, s.m.id)).collect();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1721,15 +1733,16 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
-        let playing_music=!self.run.trial && self.st.pill()==Pill::Media && self.st.track.as_ref().is_some_and(|t|t.playing);
-        let alert_pinned=!self.run.trial && !self.quiet() && matches!(self.st.pill(),Pill::Code | Pill::Toast);
+        let current_pill = self.st.pill();
+        let playing_music=!self.run.trial && current_pill==Pill::Media && self.st.track.as_ref().is_some_and(|t|t.playing);
+        let alert_pinned=!self.run.trial && !self.quiet() && matches!(current_pill,Pill::Code | Pill::Toast);
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             let floated = self.screens[n].floats();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let music_pinned = playing_music && self.st.cfg.bar.music_on(&s.m.name, s.m.primary);
+            let music_pinned = playing_music && self.st.cfg.bar.pin_music && self.st.shows_music(s.m.id);
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {

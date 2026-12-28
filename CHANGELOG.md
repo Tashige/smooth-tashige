@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.12
+
+### Nuevo
+
+- En Ajustes → Barra → Música y letras puedes elegir la pantalla principal, un monitor concreto o todas las pantallas. La elección se aplica tanto a la barra como a la isla fijada. Si desconectas el monitor elegido, las letras pasan a la pantalla principal.
+- En los paneles de Memoria y CPU, haz clic derecho en una aplicación para cerrar sus ventanas. Los programas sin ventanas se mantienen en ejecución.
+
+### Rendimiento
+
+- Smooth omite la animación de las letras en los monitores donde no se muestran y evita recalcular otros temporizadores en cada cuadro.
+
 ## 0.7.11
 
 ### Nuevo

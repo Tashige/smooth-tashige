@@ -129,6 +129,17 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::CloseResource(exe, windows) => {
+                // The ranking can reorder or a window can disappear while the menu is open.
+                for (h, pid) in windows {
+                    if pid != 0 && pid != std::process::id() && wins::exists(h)
+                        && wins::pid(util::hwnd(h)) == pid
+                        && util::process_path(pid).is_some_and(|path| path.eq_ignore_ascii_case(&exe))
+                    {
+                        wins::close(h);
+                    }
+                }
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
