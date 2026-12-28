@@ -88,6 +88,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-update" => {
+            st.update = new_version(true);
+            st.cfg.bar.order.retain(|i| matches!(i, Island::Status | Island::Pill | Island::Apps));
+            return Some(vec![]);
+        }
         "lyrics" | "island" => {
             st.lyrics.expanded=true;
             st.cfg.home.large_lyrics=std::env::args().any(|s|s=="large");

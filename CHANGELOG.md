@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.4
+
+### Nuevo
+
+- Cuando hay una versión nueva, aparece «New update» en la barra junto al reloj y se queda ahí hasta que actualices. Un clic te enseña qué cambió.
+
 ## 0.7.3
 
 ### Cambiado

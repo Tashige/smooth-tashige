@@ -291,6 +291,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
+            // It stays until the new version is there: the word in the pill is easily missed.
+            if let Some(r) = st.update.newer() {
+                chunk(f, "New update", format!("Smooth {}", r.version), Act::Open(What::Update), &mut |f| {
+                    f.icon(g::DOWNLOAD, 13.0, c.accent);
+                    f.gap(6.0);
+                    f.text("New update", 13.0, 600, c.accent);
+                });
+            }
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);

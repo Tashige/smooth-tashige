@@ -2274,7 +2274,7 @@ impl App {
             if looking {
                 return;
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.say_update(&format!("New update: Smooth {v}"), tr("Click to see what is new"));
         }
     }
     /// A timer goes on in the next copy.
