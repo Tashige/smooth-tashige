@@ -374,8 +374,20 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
-        if !a.st.cfg.general.welcomed && !run.hands_off {
+        a.st.autostart = crate::install::autostart();
+        if run.hands_off {
+            return Ok(a);
+        }
+        // Not while it is only being tried out, or from a place where it will not stay.
+        let ask = !run.trial && !crate::install::passing_by();
+        if !a.st.cfg.general.welcomed {
+            a.st.autostart |= ask;
             a.open(What::Welcome(0), None, None);
+        } else if ask && !a.st.cfg.general.start_asked {
+            a.set(|c| c.general.start_asked = true);
+            if !a.st.autostart {
+                a.open(What::Welcome(3), None, None);
+            }
         }
         Ok(a)
     }
@@ -1915,6 +1927,8 @@ impl App {
                     _ => {}
                 }
             }
+            // It can be switched off in Windows, too.
+            What::Settings(Page::General) => self.st.autostart = crate::install::autostart(),
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
@@ -1949,6 +1963,13 @@ impl App {
         self.forget_password();
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
+            // Only what was there to be seen counts as wanted. Otherwise it is asked the next time.
+            if p.what == What::Welcome(2) && !self.run.trial && !crate::install::passing_by() {
+                self.set(|c| c.general.start_asked = true);
+                self.start_with_windows(self.st.autostart);
+            } else {
+                self.st.autostart = crate::install::autostart();
+            }
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.tune();
@@ -2232,6 +2253,13 @@ impl App {
             Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
         }
+    }
+    pub fn start_with_windows(&mut self, on: bool) {
+        if let Err(e) = crate::install::set_autostart(on) {
+            self.say(tr("That did not work"), &e.message());
+        }
+        self.st.autostart = crate::install::autostart();
+        self.dirty |= topic::VIEW;
     }
     /// A word about a version; a click on it shows more.
     fn say_update(&mut self, title: &str, body: &str) {

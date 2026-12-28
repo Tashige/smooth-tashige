@@ -12,7 +12,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(34.0, 30.0);
     let mut foot = a.cut_bottom(40.0);
-    for i in 0..3u8 {
+    for i in 0..if step < 3 { 3u8 } else { 0 } {
         let on = i == step;
         ui.p.fill(rect(foot.x + i as f32 * 14.0 + if i > step { 14.0 } else { 0.0 }, foot.cy() - 3.5, if on { 21.0 } else { 7.0 }, 7.0), 3.5, if on { c.accent } else { c.track });
     }
@@ -54,16 +54,27 @@ pub fn draw(ui: &mut Ui, step: u8) {
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
         }
+        // For those who have been here since before this could be chosen.
+        3 => {
+            mark(ui, rect(a.x, a.y, 44.0, 44.0));
+            a.cut_top(62.0);
+            ui.text(tr("Start with Windows"), a.cut_top(36.0), 26.0, 600, c.text);
+            a.cut_top(6.0);
+            ui.para("Smooth puede abrirse solo cada vez que entras a Windows. Lo puedes cambiar cuando quieras en Settings > General.", a, 14.0, c.dim);
+            ui.button(foot.cut_right(130.0).inset(6.0, 0.0), None, tr("Not now"), Kind::Quiet, Act::Close);
+            ui.button(next, None, "Sí, abrirlo", Kind::Primary, Act::Autostart(true));
+        }
         _ => {
             head(ui, &mut a, tr("How deep should it go?"), tr("Everything here can be undone with one click."));
             let g = &st.cfg.general;
             type Row<'a> = (&'a str, &'a str, bool, Act);
-            let rows: [Row; 2] = [
+            let rows: [Row; 3] = [
                 (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
                 (tr("Windows key and Alt+Tab"), tr("Open Start and the window switcher from here"), g.win_key && g.alt_tab, {
                     let on = !(g.win_key && g.alt_tab);
                     Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
                 }),
+                (tr("Start with Windows"), tr("Be there right after signing in"), st.autostart, Act::Autostart(!st.autostart)),
             ];
             for (t, s, on, act) in rows {
                 let r = a.cut_top(60.0).inset(0.0, 4.0);

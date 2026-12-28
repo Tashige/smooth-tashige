@@ -15,6 +15,7 @@ Smooth le pregunta a GitHub si hay una versión nueva y te avisa. Tú decides si
 Se apaga en Settings > About > Look for new versions.
 
 OPCIONES ÚTILES
+- Abrir al iniciar Windows: Settings > General > Start with Windows.
 - WhatsApp con nombre y mensaje: Settings > Notifications.
 - Música en pantalla completa: Settings > Bar > Pin music above apps.
   Mantén Ctrl con el ratón encima para agarrarla y arrastrarla.

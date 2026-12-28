@@ -431,7 +431,18 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
-            Act::Autostart(_) | Act::Claude(_) => self.say("Portable build", "Integration disabled"),
+            // Before the first welcome is over this is only a wish, see `close`.
+            Act::Autostart(on) if matches!(self.panel(), Some(What::Welcome(2))) => {
+                self.st.autostart = on;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Autostart(on) => {
+                self.start_with_windows(on);
+                if matches!(self.panel(), Some(What::Welcome(_))) {
+                    self.close(true);
+                }
+            }
+            Act::Claude(_) => self.say("Portable build", "Integration disabled"),
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {

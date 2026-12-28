@@ -440,7 +440,7 @@ pub fn recent(max: usize) -> Vec<(String, String)> {
     }
     out
 }
-fn link_target(lnk: &str) -> Option<String> {
+pub fn link_target(lnk: &str) -> Option<String> {
     unsafe {
         let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(lnk), None).ok()?;
         Some(prop(&i, &PKEY_Link_TargetParsingPath)).filter(|t| !t.is_empty())
@@ -533,6 +533,11 @@ fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
         }
         post(());
     }
+}
+
+/// The folder with everything that starts when this user signs in.
+pub fn startup_dir() -> Option<PathBuf> {
+    known_dir(&FOLDERID_Startup)
 }
 
 /// Reports whenever apps are installed or removed; sleeps in between.

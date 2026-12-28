@@ -160,6 +160,8 @@ pub struct General {
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
+    /// Whether it should start with Windows has been asked.
+    pub start_asked: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
 }
@@ -338,6 +340,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
+            start_asked: false,
             updates: true,
         }
     }
