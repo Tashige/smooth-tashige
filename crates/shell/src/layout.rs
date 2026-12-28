@@ -57,7 +57,26 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             Ordering::Equal => 0.5,
             Ordering::Greater => 0.0,
         };
-        placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
+        let mut rest = std::mem::take(&mut placed);
+        let there = |v: &[Placed<Island>]| v.iter().any(|p| p.kind == Island::Apps);
+        placed = grow(&rest, i, s.0, hold, ctx.w, GAP, MARGIN);
+        // Rather some of the apps next to a panel, and the others behind "more", than none.
+        if there(&rest) && !there(&placed) {
+            let all = ctx.apps;
+            for n in (1..all).rev() {
+                ctx.apps = n;
+                let w = bar::size(st, sh, *ctx, Island::Apps).0;
+                rest.iter_mut().filter(|p| p.kind == Island::Apps).for_each(|p| p.w = w);
+                let v = grow(&rest, i, s.0, hold, ctx.w, GAP, MARGIN);
+                if there(&v) {
+                    placed = v;
+                    break;
+                }
+            }
+            if !there(&placed) {
+                ctx.apps = all;
+            }
+        }
     }
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x)));
@@ -74,6 +93,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
     placed.into_iter().map(place).collect()
+}
+
+/// An island of that size with its middle at `at`, in parts of the screen, and all of it on the screen.
+pub fn float(ctx: Ctx, r: Rect, at: [f32; 2]) -> Rect {
+    let place = |v: f32, all: f32, own: f32| (v * all - own / 2.0).round().clamp(MARGIN, (all - own - MARGIN).max(MARGIN));
+    rect(place(at[0], ctx.w, r.w), place(at[1], ctx.h, r.h), r.w, r.h)
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -161,6 +186,43 @@ mod tests {
                     assert!(r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h, "{i:?} {r:?} on {w}x{h}");
                 }
             }
+        }
+    }
+    #[test]
+    fn a_floating_pill_stays_on_the_screen() {
+        for (w, h) in [(1920.0, 1080.0), (1536.0, 864.0), (540.0, 960.0)] {
+            let ctx = screen(w, h).0;
+            for size in [(322.0, 46.0), (420.0, 90.0)] {
+                let r = rect(0.0, 0.0, size.0, size.1);
+                let mid = float(ctx, r, [0.5, 0.5]);
+                assert!((mid.cx() - w / 2.0).abs() <= 1.0 && (mid.cy() - h / 2.0).abs() <= 1.0);
+                for at in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.3, 0.8]] {
+                    let f = float(ctx, r, at);
+                    assert_eq!((f.w, f.h), size);
+                    assert!(f.x >= MARGIN && f.y >= MARGIN && f.right() <= w - MARGIN && f.bottom() <= h - MARGIN, "{f:?} on {w}x{h}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn apps_stay_next_to_an_open_panel() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (1536.0, 864.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            let task = |i: usize| smooth_core::tasks::Task { id: format!("app{i}"), windows: vec![], pinned: true };
+            st.tasks = (0..16).map(task).collect();
+            st.cfg.bar.order = vec![Island::Apps, Island::Pill, Island::Cpu, Island::Memory, Island::Status, Island::Ai];
+            let closed = islands(&st, &sh, &mut ctx, None);
+            let all = ctx.apps;
+            let pill = |v: &[(Island, Rect)]| v.iter().find(|i| i.0 == Island::Pill).unwrap().1;
+            let v = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640.0, 700.0))));
+            let apps = v.iter().find(|i| i.0 == Island::Apps).expect("the apps are still there").1;
+            assert!(ctx.apps >= 4 && ctx.apps < all, "{} of {all} on {w}", ctx.apps);
+            assert!(apps.x >= MARGIN && apps.right() + GAP <= pill(&v).x);
+            // The next one would not have fitted.
+            assert!(apps.x < MARGIN + bar::SLOT);
+            assert_eq!(islands(&st, &sh, &mut ctx, None), closed);
+            assert_eq!(ctx.apps, all);
         }
     }
     #[test]

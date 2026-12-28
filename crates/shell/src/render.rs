@@ -88,6 +88,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "lyrics" | "island" => {
+            st.lyrics.expanded=true;
+            st.cfg.home.large_lyrics=std::env::args().any(|s|s=="large");
+            st.lyrics.lines=crate::lyrics::parse("[01:08.00]Clouds above the river\n[01:14.00]Streetlights fading into blue\n[01:18.00]One last train across the water\n[01:21.00]We chase the northern lights\n[01:26.00]Through the stillness of the night\n[01:30.00]And the morning comes in slowly\n[01:36.00]Over rooftops turning gold");
+            if std::env::args().any(|s|s=="readings"){
+                st.cfg.home.reading_enabled=true;
+                st.lyrics.lines=crate::lyrics::parse("[01:08.00]Hello\n[01:14.00]ありがとう\n[01:18.00]星の光\n[01:21.00]<01:21.00>안녕 <01:22.00>우리 <01:23.00>다시 <01:24.00>만나\n[01:26.00]夢を見て\n[01:30.00]오늘도 함께\n[01:36.00]Good night");
+                st.lyrics.guides=crate::reading::guides(&st.lyrics.lines,true);
+            }
+            if std::env::args().any(|s|s=="pinyin") {
+                st.cfg.home.reading_enabled=true;
+                st.lyrics.lines=crate::lyrics::parse("[01:14.00]今晚的月亮\n[01:18.00]我們一起唱歌\n[01:21.00]<01:21.00>你<01:21.60>好，<01:22.20>世<01:22.80>界<01:23.80>！\n[01:26.00]听见音乐的声音\n[01:30.00]明天見");
+                st.lyrics.guides=crate::reading::guides(&st.lyrics.lines,true);
+            }
+            if let Some(time)=std::env::args().find_map(|s|s.strip_prefix("intro=")?.parse::<f64>().ok()){
+                if let Some(track)=&mut st.track {track.position=time;}
+                st.lyrics.lines=crate::lyrics::parse("[00:01.00]One last train across the water");
+            }
+            st.levels=[0.65,0.95,0.52,0.78,0.33];
+            st.timer=None;
+            st.code=None;
+            if let Some(t)=&mut st.track {t.app="spotifast.exe".into();}
+            if name=="island" {What::Island(Island::Pill)} else {What::Home}
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -193,6 +217,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
+        "accessories" => What::Quick(Quick::Accessories),
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer" | "mixer-empty" => {
             st.mixer = true;
@@ -572,6 +597,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
+        album: String::new(),
         cover: Some(cover),
         playing: true,
         position: 83.0,
@@ -604,6 +630,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),
+        levels: vec![("Viper".into(),"100%".into()),("GameSir".into(),"99% · 23:01".into())],
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };
     st.wifi_ask = Some("Library".into());

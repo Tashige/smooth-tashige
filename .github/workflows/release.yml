@@ -32,7 +32,16 @@ jobs:
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
-      - run: mkdir out && cp target/release/smooth.exe notes.md out && cd out && sha256sum -t smooth.exe > SHA256SUMS.txt
+      - name: Put it together
+        run: |
+          mkdir out "Smooth-Tashige"
+          cp target/release/smooth.exe out/SmoothOffline.exe
+          cp out/SmoothOffline.exe dist/* "Smooth-Tashige/"
+          cp LICENSE "Smooth-Tashige/LICENSE.txt"
+          cp crates/shell/Pinyin-LICENSE.txt "Smooth-Tashige/"
+          7z a -tzip out/Smooth-Tashige.zip "Smooth-Tashige"
+          cp notes.md out
+          cd out && sha256sum -t SmoothOffline.exe Smooth-Tashige.zip > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -63,12 +72,8 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
-          subject-path: out/smooth.exe
+          subject-path: |
+            out/SmoothOffline.exe
+            out/Smooth-Tashige.zip
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" out/smooth.exe out/SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file out/notes.md
-      # The version is out by now, so a Discord that does not answer must not make this look like a failure.
-      - name: Tell the Discord server
-        continue-on-error: true
-        env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        run: python3 .github/announce.py "$TAG" out/notes.md
+      - run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" out/SmoothOffline.exe out/Smooth-Tashige.zip out/SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file out/notes.md

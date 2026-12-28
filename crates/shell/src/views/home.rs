@@ -1,5 +1,5 @@
 //! The pill's main panel: music, timer, things kept, the day.
-use super::bar::{greeting, music_color};
+use super::bar::{glyph_of, greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -11,6 +11,8 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+/// The player, with the volume in its last row.
+const MEDIA: f32 = 142.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -42,7 +44,8 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        if st.lyrics.expanded {return (W, (y+MEDIA+306.+PAD).min(ctx.h-24.));}
+        y += MEDIA + 10.0 + 42.;
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -79,8 +82,30 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
-        a.cut_top(10.0);
+        let bottom=h.music_bottom;
+        let player=if bottom {a.cut_bottom(MEDIA)} else {a.cut_top(MEDIA)};
+        media(ui,player);
+        if st.lyrics.expanded {
+            if bottom {a.cut_bottom(8.);}
+            lyric_panel(ui,a); return;
+        }
+        let row=if bottom {
+            a.cut_bottom(4.);
+            a.cut_bottom(38.)
+        } else {
+            a.cut_top(4.);
+            a.cut_top(38.)
+        };
+        let t=st.track.as_ref().unwrap();
+        let caption=st.lyrics.active(t.now()).unwrap_or(if st.lyrics.loading {"Loading lyrics…"}else if st.lyrics.lines.is_empty() {st.lyrics.status}else{"Synced lyrics"});
+        ui.p.fill(row,13.,music_color(st).alpha(0.10));
+        spectrum(ui,rect(row.x+13.,row.y+7.,48.,24.));
+        let area=rect(row.x+74.,row.y+6.,row.w-110.,row.h-12.);
+        let now=t.now();
+        if let Some(i)=st.lyrics.current(now).filter(|i|!st.lyrics.lines[*i].1.is_empty()) {super::bar::sing(ui,area,i,now,13.,600,false,music_color(st));} else {ui.text(caption,area,13.,600,c.text);}
+        ui.center("›",rect(row.right()-34.,row.y,30.,row.h),21.,500,music_color(st));
+        ui.spot(row,"Show synced lyrics",13.,Act::Lyrics(true)).detail=caption.to_string();
+        if bottom {a.cut_bottom(10.);} else {a.cut_top(10.);}
     }
     if h.timer {
         timer(ui, a.cut_top(52.0));
@@ -124,7 +149,9 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     if h.calendar {
-        calendar(ui, a);
+        if h.music_bottom && h.media && st.track.is_some() {
+            if a.h>=96. { calendar(ui,a); }
+        } else {calendar(ui,a);}
     }
 }
 
@@ -148,6 +175,8 @@ fn media(ui: &mut Ui, r: Rect) {
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
+    volume(ui, a.cut_bottom(20.0), tint);
+    a.cut_bottom(6.0);
     let cover = a.cut_left(92.0);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
@@ -196,6 +225,35 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+/// How loud the player is: by its own volume if it has a way to that, else in the mixer. If it cannot be told apart, how loud everything is.
+fn volume(ui: &mut Ui, mut r: Rect, tint: smooth_core::color::Color) {
+    let (st, c) = (ui.st, ui.c);
+    let (level, muted, name, mute, slide) = match (st.spotifast_volume(), st.player_session()) {
+        (Some(v), _) => (v, v <= 0.0, "Spotifast".to_string(), Act::MuteSpotifast, Slide::Spotifast),
+        (_, Some(s)) => (s.volume, s.muted, st.app_name(&s.exe), Act::MuteApp(s.exe.clone(), !s.muted), Slide::App(s.exe.clone())),
+        _ => (st.sound.volume, st.sound.muted, String::new(), Act::Mute, Slide::Volume),
+    };
+    let v = if muted { 0.0 } else { level.clamp(0.0, 1.0) };
+    let icon = r.cut_left(24.0);
+    ui.p.icon(glyph_of(level, muted), icon, 14.0, c.dim);
+    let s = ui.spot(icon, if muted { tr("Unmute") } else { tr("Mute") }, 8.0, mute);
+    s.role = Role::Toggle(muted);
+    s.detail = name.clone();
+    ui.right(&smooth_core::i18n::percent((v * 100.0).round() as u8), r.cut_right(40.0), 11.5, 400, c.dim);
+    r.cut_left(10.0);
+    r.cut_right(4.0);
+    let line = r.center(r.w, 16.0);
+    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    ui.p.fill(bar, 2.0, c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+    ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+    let s = ui.spot(line, tr("Volume"), 0.0, Act::Slide(slide));
+    s.role = Role::Slider;
+    s.glow = None;
+    s.value = v;
+    s.detail = name;
 }
 
 pub(super) fn transport_keys(
@@ -374,11 +432,15 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
+    let compact=st.cfg.home.music_bottom && st.cfg.home.media && st.track.is_some() && a.h<82.+agenda_height(st);
+    let row_h=if compact { (a.h/weeks(st) as f32).min(40.) } else if st.cfg.home.music_bottom && st.cfg.home.media && st.track.is_some() {
+        ((a.h-8.-agenda_height(st)-8.-40.)/weeks(st) as f32).clamp(1.,40.)
+    } else {40.};
     for week in 0..weeks(st) {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+        for (i, r) in a.cut_top(row_h).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
             let on = d == st.day;
-            let q = r.center(36.0, 36.0);
+            let q = r.center(36.0, row_h.min(36.));
             if on {
                 ui.p.fill(q, 12.0, c.accent);
             } else if d == today {
@@ -399,6 +461,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
     }
+    if compact {return;}
     a.cut_top(8.0);
     let list = st.agenda(st.day);
     if list.is_empty() {
@@ -428,4 +491,111 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+fn spectrum(ui:&mut Ui,r:Rect){
+    let tint=music_color(ui.st);
+    for (i,v) in ui.st.levels.iter().enumerate(){
+        let step=r.w/5.;
+        let h=3.+(r.h-3.)*v.clamp(0.,1.);
+        let w=(step*0.60).min(6.);
+        ui.p.fill(rect(r.x+(i as f32+0.5)*step-w/2.,r.cy()-h/2.,w,h),w.min(h)/2.,tint);
+    }
+}
+
+// Painter clipping does not constrain pointer targets or hover highlights.
+fn visible_lyric_row(view:Rect,row:Rect)->Option<Rect>{
+    let top=row.y.max(view.y);
+    let bottom=row.bottom().min(view.bottom());
+    let left=row.x.max(view.x);
+    let right=row.right().min(view.right());
+    (bottom>top && right>left).then(||rect(left,top,right-left,bottom-top))
+}
+
+#[test]
+fn lyric_hits_stay_between_controls(){
+    let view=rect(0.,60.,420.,200.);
+    for offset in -120..=320 {
+        let row=rect(6.,60.+offset as f32,408.,30.);
+        let hit=visible_lyric_row(view,row);
+        assert_eq!(hit.is_some(),offset > -30 && offset < 200);
+        if let Some(h)=hit {
+            assert!(h.y>=60. && h.bottom()<=260.);
+            assert!(h.y>=row.y && h.bottom()<=row.bottom());
+        }
+    }
+}
+
+fn lyric_panel(ui:&mut Ui,mut a:Rect){
+    let st=ui.st;
+    let Some(t)=&st.track else{return};
+    let l=&st.lyrics;
+    let c=ui.c;
+    let tint=music_color(st);
+    a.cut_top(10.);
+    let mut top=a.cut_top(32.);
+    ui.button(top.cut_left(63.),None,if st.cfg.home.reading_enabled {"ABC ✓"}else{"ABC"},Kind::Normal,Act::ToggleReading).detail="Pronunciación · Mandarín, coreano y japonés".into();
+    top.cut_left(5.);
+    ui.button(top.cut_left(57.),None,if st.cfg.home.large_lyrics {"A+ ✓"}else{"A+"},Kind::Normal,Act::ToggleLargeLyrics).detail="Letras grandes · Pasa el cursor por la barra para ver el título y artista".into();
+    top.cut_left(5.);
+    ui.button(top.cut_right(60.),None,"Home",Kind::Normal,Act::Lyrics(false));
+    top.cut_right(6.);
+    ui.button(top.cut_right(66.),None,"Reload",Kind::Normal,Act::ReloadLyrics);
+    top.cut_right(6.);
+    ui.button(top.cut_right(62.),None,"Folder",Kind::Normal,Act::Url(crate::lyrics::folder().to_string_lossy().into_owned()));
+    if !l.others.is_empty(){
+        let label=format!("V. {} / {}",l.version+1,l.others.len()+1);
+        ui.button(top.cut_left(80.),None,&label,Kind::Normal,Act::NextLyricVersion).detail="Cambiar sincronización".into();
+    } else {ui.text(if t.app.to_lowercase().contains("spotifast"){"SPOTIFAST"}else if t.app.to_lowercase().contains("spotify"){"SPOTIFY"}else{"LYRICS"},top,11.5,700,tint);}
+    a.cut_top(10.);
+    let mut foot=a.cut_bottom(32.);
+    ui.button(foot.cut_left(76.),None,"−0.25 s",Kind::Normal,Act::Sync(-250));
+    ui.button(foot.cut_right(76.),None,"+0.25 s",Kind::Normal,Act::Sync(250));
+    let info=format!("Sync  {:+.2} s   ·   Reset",l.shift as f64/1000.);
+    ui.center(&info,foot,12.,500,c.dim);
+    ui.spot(foot,"Reset timing",10.,Act::Sync(0));
+    a.cut_bottom(10.);
+    ui.p.fill_gradient(a,18.,&[(0.,tint.alpha(0.035)),(0.5,tint.alpha(0.13)),(1.,tint.alpha(0.035))],false);
+    if l.lines.is_empty() {
+        let mid=a.cy();
+        ui.center(if l.loading{"Looking for lyrics…"}else{l.status},rect(a.x,mid-55.,a.w,28.),17.,600,c.text);
+        ui.center("Save a UTF-8 file in Folder, then choose Reload",rect(a.x,mid-20.,a.w,22.),12.5,400,c.dim);
+        let file=crate::lyrics::filename(&t.artist,&t.title);
+        let label=rect(a.x+12.,mid+10.,a.w-24.,26.);
+        ui.center(&file,label,13.,600,tint);
+        ui.spot(label,"Open lyrics folder",8.,Act::Url(crate::lyrics::folder().to_string_lossy().into_owned())).detail=file;
+        return;
+    }
+    let now=t.now();
+    let idx=l.current(now);
+    let center=idx.unwrap_or(0);
+    let n=if !l.guides.is_empty(){if a.h>=205.{2}else{1}}else if a.h>=185. {3i32}else{2};
+    let step=a.h/(2*n+1) as f32;
+    let slide=if st.look.animations {center as f32-l.scroll_position(now)}else{0.};
+    ui.p.clip(a);
+    for k in -n-2..=n+2 {
+        let Some(i)=center.checked_add_signed(k as isize) else{continue};
+        let Some((ms,line,_))=l.lines.get(i) else{continue};
+        let r=rect(a.x+6.,a.cy()+step*(k as f32-0.5+slide),a.w-12.,step);
+        let Some(hit)=visible_lyric_row(a,r) else {continue};
+        let active=idx==Some(i);
+        if active{ui.p.fill_gradient(rect(r.x,a.cy()-step*0.5,r.w,step),10.,&[(0.,tint.alpha(0.)),(0.5,tint.alpha(0.10)),(1.,tint.alpha(0.))],true);}
+        let words=if line.is_empty(){"♫"}else{line.as_str()};
+        let emphasis=if idx.is_none(){0.}else{(1.-(k as f32+slide).abs()).max(0.)};
+        let mut r=r;
+        if let Some(guide)=l.guides.get(i).filter(|s|!s.is_empty()){
+            let sub=r.cut_bottom((step*0.43).min(21.));
+            let fs=(13.*(sub.w-10.)/ui.p.measure(guide,13.,500).max(1.)).clamp(10.,13.);
+            if active {super::bar::sing_guide(ui,sub,i,now,fs,true,tint);} else {ui.center(guide,sub,fs,500,c.dim.mix(tint,emphasis));}
+        }
+        let weight=600;
+        let size=14.+3.*emphasis;
+        let width=ui.p.measure(words,size,weight);
+        let fitted=(size*((r.w-18.)/width.max(1.)).min(1.)).max(11.);
+        if active && !line.is_empty() && (!l.lines[i].2.is_empty() || width*fitted/size>r.w-10.) {super::bar::sing(ui,r.inset(5.,1.),i,now,fitted,weight,true,tint);} else {ui.center(words,r,fitted,weight,c.dim.mix(tint.mix(c.text,0.25),emphasis).alpha((1.-(k as f32+slide).abs()*0.12).max(0.4)));}
+        if t.can_seek {
+            let sec=((*ms-l.shift) as f64/1000.).clamp(0.,t.duration.max(0.));
+            ui.spot(hit,"Jump to line",10_f32.min(hit.h*0.5),Act::Media(smooth_platform::media::Cmd::Seek(sec))).detail=words.to_string();
+        }
+    }
+    ui.p.unclip();
 }

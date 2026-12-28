@@ -26,6 +26,22 @@ pub struct Note {
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
 }
+impl Note {
+    pub fn whatsapp(&self) -> bool {
+        [&self.app, &self.aumid].iter().any(|s| s.to_ascii_lowercase().contains("whatsapp"))
+            || self.link.as_deref().is_some_and(|s| s.starts_with("https://web.whatsapp.com/"))
+            || self.body.lines().any(|s| s.trim().eq_ignore_ascii_case("web.whatsapp.com"))
+    }
+
+    pub fn hide_message(&mut self) {
+        if self.whatsapp() {
+            self.title = self.title.split(['\n', '\r', ':', '：']).next().unwrap_or("").trim().to_owned();
+            if self.title.is_empty() { self.title = "WhatsApp".into(); }
+            self.body.clear();
+            self.app = "WhatsApp".into();
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// Windows does not let us read them.

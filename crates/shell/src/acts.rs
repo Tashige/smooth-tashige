@@ -139,6 +139,47 @@ impl App {
                 self.after(Tick::Windows, 200);
             }
 
+            Act::Lyrics(on) => {
+                self.st.lyrics.expanded=on;
+                self.dirty |= topic::MEDIA | topic::VIEW;
+            }
+            Act::Sync(delta) => {
+                let l=&mut self.st.lyrics;
+                l.shift=if delta==0 {0} else {(l.shift+delta).clamp(-15000,15000)};
+                self.dirty |= topic::MEDIA;
+            }
+            Act::ToggleLargeLyrics => {
+                self.set(|cfg|cfg.home.large_lyrics=!cfg.home.large_lyrics);
+                self.save();
+                self.dirty |= topic::MEDIA | topic::VIEW;
+            }
+            Act::ToggleReading => {
+                self.set(|cfg|cfg.home.reading_enabled=!cfg.home.reading_enabled);
+                self.save();
+                let l=&mut self.st.lyrics;
+                l.guides=crate::reading::guides(&l.lines,self.st.cfg.home.reading_enabled);
+                self.dirty |= topic::MEDIA | topic::VIEW;
+            }
+            Act::NextLyricVersion => {
+                let l=&mut self.st.lyrics;
+                if !l.others.is_empty(){
+                    let next=l.others.remove(0);
+                    l.others.push(std::mem::replace(&mut l.lines,next));
+                    l.guides=crate::reading::guides(&l.lines,self.st.cfg.home.reading_enabled);
+                    l.version=(l.version+1)%(l.others.len()+1);
+                    l.shift=0;
+                    self.dirty |= topic::MEDIA;
+                }
+            }
+            Act::ReloadLyrics => {
+                if let Some(t)=&self.st.track {
+                    if !self.st.lyrics.loading {
+                        self.st.lyrics.loading=true;
+                        crate::lyrics::request(&self.link,self.st.lyrics.key.clone(),t,self.st.cfg.home.media && self.st.cfg.home.auto_lyrics);
+                        self.dirty |= topic::MEDIA;
+                    }
+                }
+            }
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
@@ -320,6 +361,16 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 self.dirty |= topic::SOUND;
             }
+            Act::MuteSpotifast => {
+                let now = self.st.spotifast.unwrap_or(0.0);
+                let to = if now > 0.0 {
+                    self.st.spotifast_before = now;
+                    0.0
+                } else {
+                    self.st.spotifast_before
+                };
+                self.slide_to(&Slide::Spotifast, to);
+            }
             Act::Mode(m) => {
                 self.st.mode = Some(m);
                 let _ = self.to.power.send(power::Pick::Mode(m));
@@ -349,6 +400,8 @@ impl App {
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
             Act::Url(u) => {
+                let ours = u.starts_with(&format!("https://github.com/{}/releases/", smooth_core::release::REPO));
+                if !ours && u.to_ascii_lowercase().starts_with("http") || u.starts_with(r"\\") {self.say("Offline mode", "External link blocked"); return;}
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
@@ -377,27 +430,7 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
-            Act::Autostart(on) => {
-                if let Err(e) = crate::install::set_autostart(on) {
-                    self.say(tr("That did not work"), &e.message());
-                }
-                self.st.autostart = crate::install::autostart();
-                self.dirty |= topic::VIEW;
-            }
-            Act::Claude(to) => {
-                let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
-                match &done {
-                    Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Ok(()) => {}
-                    Err(e) => self.say(tr("That did not work"), e),
-                }
-                if done.is_ok() || to == Claude::Off {
-                    self.set(|c| c.ai.claude = to != Claude::Off);
-                }
-                self.after(Tick::Limits, 0);
-                self.st.claude_ready = crate::install::claude_ready();
-                self.dirty |= topic::VIEW | topic::LIMITS;
-            }
+            Act::Autostart(_) | Act::Claude(_) => self.say("Portable build", "Integration disabled"),
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
@@ -577,11 +610,10 @@ impl App {
                 }
             }
             Field::Calendar => {
-                let url = text.replacen("webcal://", "https://", 1);
-                if url.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if url.starts_with("https://") {
-                    clear(self);
+                let url = text.trim().to_string();
+                if !crate::jobs::valid_name(&url,".ics") {
+                    self.say("Enter an .ics filename in the offline folder", "");
+                } else {clear(self);
                     self.set_field(None);
                     self.set(|c| {
                         if !c.feeds.calendars.contains(&url) {
@@ -593,9 +625,7 @@ impl App {
             Field::Limits => {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();
-                if from.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if from.starts_with("https://") || std::path::Path::new(&from).is_file() {
+                if crate::jobs::valid_name(&from,".json") && smooth_platform::util::data_dir().join(&from).is_file() {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {

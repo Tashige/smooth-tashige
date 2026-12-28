@@ -90,6 +90,18 @@ pub struct Scene {
     pub news: bool,
 }
 impl Side {
+    /// A hidden bar may show only the music pill. A stale edge hover or an
+    /// incoming toast must not reveal the bar while a fullscreen app is active.
+    pub fn for_bar(mut s: Scene, full: bool, pill_requested: bool) -> Side {
+        if full {
+            s.away=true;
+            s.revealed=false;
+            s.news=false;
+        }
+        s.news |= pill_requested && !s.middle;
+        Self::of(s)
+    }
+
     pub fn of(s: Scene) -> Side {
         match s {
             _ if !s.away || s.revealed || s.used => Side::Here,
@@ -116,6 +128,8 @@ pub struct Shown {
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
+    /// The pill on its way over a full screen: the monitor, and where its middle is in parts of it.
+    pub pill: Option<(isize, [f32; 2])>,
     pub cargo: Option<Cargo>,
 }
 
@@ -174,6 +188,8 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// Clicks on the pill go to what is under it.
+    through: bool,
     hide_at: Option<Instant>,
 }
 
@@ -235,6 +251,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            through: false,
             hide_at: None,
         };
         win::visible(show, true);
@@ -299,6 +316,8 @@ impl Overlay {
         let height = (layout::STRIP * self.scale).round() as i32;
         let top = st.cfg.bar.edge == Edge::Top;
         if smooth_platform::taskbar::work_area(self.m.id).is_some_and(|w| smooth_platform::taskbar::strip_uncovered(w, &self.m, top, height)) {
+            // Explorer can lose ABM_NEW registration at sign-in. Register again when the strip is lost.
+            self.strip = None;
             self.reserve(st, true);
         }
     }
@@ -338,6 +357,12 @@ impl Overlay {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
         }
+        let carried = shown.pill.filter(|p| p.0 == self.m.id).map(|p| p.1);
+        if let Some(at) = carried.or(st.cfg.bar.pill_place()).filter(|_| self.floats()) {
+            if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
+                p.1 = layout::float(self.ctx, p.1, at);
+            }
+        }
         if let Some((i, x)) = shown.held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
                 p.1.x = x - p.1.w / 2.0;
@@ -356,11 +381,13 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    let held = shown.held.is_some_and(|h| h.0 == *i);
+                    let held = shown.held.is_some_and(|h| h.0 == *i) || carried.is_some() && *i == Island::Pill;
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
+                        // To its place over a full screen, and back to the bar.
+                        None if *i == Island::Pill && (r.cx() - s.rect.cx()).hypot(r.cy() - s.rect.cy()) > 120.0 => motion.glide(),
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -597,12 +624,12 @@ impl Overlay {
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && !self.through && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0) && !self.through).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -621,6 +648,10 @@ impl Overlay {
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
     /// desktop has all of its corner.
     fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
+        // Away from the edge, only the pill itself.
+        if i == Island::Pill && st.cfg.bar.pill_place().is_some() && self.floats() {
+            return r;
+        }
         let corner = i == Island::ShowDesktop && r.right() > self.ctx.w - layout::MARGIN - 1.0;
         let r = if corner { rect(r.x, r.y, self.ctx.w - r.x, r.h) } else { r };
         match st.cfg.bar.edge {
@@ -778,6 +809,34 @@ impl Overlay {
         win::visible(self.show, true);
         win::raise(self.show);
         win::raise(self.input);
+    }
+    /// The pill is alone above something full screen, so it can be anywhere.
+    pub fn floats(&self) -> bool {
+        self.side == Side::Pill && self.kept_off
+    }
+    /// Let clicks on the floating pill through to what is under it, or take them.
+    /// Returns whether that changed.
+    pub fn let_through(&mut self, st: &State, on: bool) -> bool {
+        let changed = std::mem::replace(&mut self.through, on) != on;
+        if changed {
+            self.mask(st);
+        }
+        changed
+    }
+    /// In a game nothing takes clicks, except the pill while it is meant to.
+    pub fn in_game(&self) {
+        let wanted = match self.side {
+            Side::Pill => !self.through,
+            Side::Gone => false,
+            // What is open has seen to it.
+            Side::Here | Side::Panel => return,
+        };
+        if win::shown(self.input) != wanted {
+            win::visible(self.input, wanted);
+            if wanted {
+                win::raise(self.input);
+            }
+        }
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
@@ -967,6 +1026,22 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fullscreen_and_pinned_music() {
+        let hover=Scene{revealed:true,news:true,..Default::default()};
+        assert_eq!(Side::for_bar(hover,true,false),Side::Gone);
+        let pinned=Side::for_bar(hover,true,true);
+        assert_eq!(pinned,Side::Pill);
+        assert!(pinned.shows(Island::Pill));
+        assert!(!pinned.shows(Island::Apps));
+        assert!(!pinned.shows(Island::Cpu));
+        for pin in [true,false] {
+            assert_eq!(Side::for_bar(Scene::default(),false,pin),Side::Here);
+            assert_eq!(Side::for_bar(Scene{middle:true,..Default::default()},true,pin),Side::Panel);
+        }
+        assert_eq!(Side::for_bar(Scene{away:true,..Default::default()},false,true),Side::Pill);
+        assert_eq!(Side::for_bar(Scene{away:true,..Default::default()},false,false),Side::Gone);
+    }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {
         let t0 = Instant::now();

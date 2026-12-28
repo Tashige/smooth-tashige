@@ -57,6 +57,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
+        Quick::Accessories => (128.0 + 80.0 * accessory_count(st).max(1) as f32).min(528.0),
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -80,6 +81,15 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Wifi => wifi(ui, a),
+        Quick::Accessories => {
+            let mut a = a;
+            head(ui, &mut a, "Mis dispositivos", None);
+            ui.button(a.cut_bottom(36.0), Some(g::BLUETOOTH), "Administrar Bluetooth", Kind::Normal, Act::Open(What::Quick(Quick::Bluetooth)));
+            a.cut_bottom(12.0);
+            let n = accessory_count(ui.st);
+            if n == 0 { ui.center("Sin dispositivos detectados", a, 13.0, 400, ui.c.dim); }
+            else { ui.out.body = Some((a, n as f32 * 80.0)); }
+        }
         Quick::Bluetooth => bluetooth(ui, a),
         Quick::Sound => {
             let mut a = a;
@@ -89,6 +99,10 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         }
         Quick::Power => power(ui, a),
     }
+}
+
+fn accessory_count(st: &State) -> usize {
+    st.net.levels.len() + st.net.devices.iter().filter(|d| d.connected).count()
 }
 
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
@@ -407,6 +421,39 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     f.cut_right(8.0);
                     ui.field(f, Field::WifiPassword, tr("Password"), Some(g::KEY), 13.0);
                 }
+            }
+        }
+        Quick::Accessories => {
+            let mut row = |name: &str, sub: &str, value: &str| {
+                let mut r = a.cut_top(80.0).inset(0.0, 4.0);
+                ui.card(r);
+                r = r.inset(15.0, 0.0);
+                let ring = r.cut_left(42.0);
+                let pct = value.strip_suffix('%').and_then(|s| s.parse::<u8>().ok());
+                let col = if pct.is_some_and(|v| v <= 15) { c.bad } else { c.good };
+                if let Some(p) = pct {
+                    ui.p.ring(ring.cx(), ring.cy(), 17.5, 4.0, p as f32 / 100.0, col, c.track);
+                    ui.p.icon(g::BATTERY[(p as usize/10).min(10)], ring, 15.0, col);
+                } else {
+                    ui.p.icon(if sub.starts_with("Bluetooth") {g::BLUETOOTH} else {g::BATTERY[0]}, ring, 19.0, c.dim);
+                }
+                r.cut_left(12.0);
+                let mut title = rect(r.x, r.cy()-21.0, r.w, 22.0);
+                ui.right(value, title.cut_right(60.0), 14.0, 600, if pct.is_some() {col} else {c.dim});
+                ui.text(name, title, 14.0, 600, c.text);
+                ui.text(sub, rect(r.x, r.cy()+3.0, r.w, 18.0), 12.0, 400, c.dim);
+            };
+            for (name, value) in &st.net.levels {
+                match name.as_str() {
+                    "Viper" => row("Razer Viper V3 Pro", "Mouse · USB · Lectura directa", value),
+                    "GameSir" => if let Some((v,time)) = value.split_once(" · ") {
+                        row("GameSir G7 Pro", &format!("Última lectura de Nexus · {time}"), v);
+                    } else { row("GameSir G7 Pro", "Receptor USB · Sin lectura reciente", "—"); },
+                    _ => row(name, "Mando · XInput", value),
+                }
+            }
+            for d in st.net.devices.iter().filter(|d| d.connected) {
+                row(&d.name, "Bluetooth · Conectado", &d.battery.map_or_else(|| "—".into(), |p| format!("{p}%")));
             }
         }
         Quick::Bluetooth => {

@@ -23,6 +23,12 @@ const HINTS: &[&str] = &[
     "uwierzyteln",
     "código",
     "codigo",
+    "verificación",
+    "verificacion",
+    "clave de acceso",
+    "clave temporal",
+    "single-use",
+    "security pin",
     "codice",
     "bestätigung",
     "bestatigung",
@@ -138,6 +144,13 @@ pub fn find(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mail_preview() {
+        assert_eq!(find("Correo\nTu clave temporal es 381 642").as_deref(),Some("381642"));
+        assert_eq!(find("Verificación de cuenta\n381642").as_deref(),Some("381642"));
+        assert_eq!(find("Outlook\nYour security PIN: 381642").as_deref(),Some("381642"));
+        assert!(find("Outlook\nYour order 381642 has shipped").is_none());
+    }
     #[test]
     fn finds() {
         assert_eq!(find("Your login code is 482913").as_deref(), Some("482913"));

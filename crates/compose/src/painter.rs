@@ -47,12 +47,23 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
+    lyric_layouts: RefCell<std::collections::VecDeque<(String, (u32,u16,u32,u32), IDWriteTextLayout)>>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
 
 /// The size of a line of text, by its text, size and weight.
-type Widths = HashMap<(String, u32, u16), (f32, f32)>;
+#[derive(Default)]
+struct Widths {
+    by_font: HashMap<(u32,u16),HashMap<String,(f32,f32)>>,
+    entries: usize,
+}
+impl Widths {
+    fn clear(&mut self) {
+        self.by_font.clear();
+        self.entries=0;
+    }
+}
 
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
@@ -65,6 +76,7 @@ impl Shared {
                 dwrite,
                 tabular,
                 widths: Default::default(),
+                lyric_layouts: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
@@ -79,6 +91,7 @@ impl Shared {
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+        self.lyric_layouts.borrow_mut().clear();
     }
     /// Texts that were drawn since the last call and had to be cut. Nothing is collected before the first one.
     pub fn cut(&self) -> Vec<String> {
@@ -90,6 +103,7 @@ impl Shared {
             *self.locale.borrow_mut() = tag.into();
             self.formats.borrow_mut().clear();
             self.widths.borrow_mut().clear();
+                self.lyric_layouts.borrow_mut().clear();
         }
     }
     pub fn has_family(&self, name: &str) -> bool {
@@ -137,21 +151,43 @@ impl Shared {
             Ok(l)
         }
     }
+    // Only reuse immutable geometry. Position, glow and gradients change each frame.
+    fn lyric_layout(&self,text:&str,size:f32,weight:u16,w:f32,h:f32)->Result<IDWriteTextLayout>{
+        let key=(size.to_bits(),weight,w.to_bits(),h.to_bits());
+        let mut cache=self.lyric_layouts.borrow_mut();
+        if let Some((_,_,layout))=cache.iter().rev().find(|(s,k,_)| *k==key && s==text){
+            return Ok(layout.clone());
+        }
+        let layout=self.layout(text,size,weight,None)?;
+        unsafe {
+            let height=layout.SetMaxHeight(h);
+            let width=layout.SetMaxWidth(w);
+            if height.is_err() || width.is_err(){return Ok(layout);}
+        }
+        if text.len()<=4096 {
+            if cache.len()>=8 {cache.pop_front();}
+            cache.push_back((text.to_owned(),key,layout.clone()));
+        }
+        Ok(layout)
+    }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
-        let key = (text.to_string(), (size * 100.0) as u32, weight);
-        if let Some(m) = self.widths.borrow().get(&key).filter(|_| wrap.is_none()) {
-            return *m;
+        let key = ((size * 100.0) as u32, weight);
+        if wrap.is_none() {
+            if let Some(m)=self.widths.borrow().by_font.get(&key).and_then(|font|font.get(text)) {
+                return *m;
+            }
         }
         let mut m = DWRITE_TEXT_METRICS::default();
         let Ok(()) = self.layout(text, size, weight, wrap).and_then(|l| unsafe { l.GetMetrics(&mut m) }) else { return (0.0, 0.0) };
         let out = (m.widthIncludingTrailingWhitespace, m.height);
         if wrap.is_none() {
             let mut w = self.widths.borrow_mut();
-            if w.len() > 2000 {
+            if w.entries > 2000 {
                 w.clear();
             }
-            w.insert(key, out);
+            w.by_font.entry(key).or_default().insert(text.to_owned(),out);
+            w.entries+=1;
         }
         out
     }
@@ -350,6 +386,26 @@ impl<'a> Painter<'a> {
         }
     }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
+    /// A single shaped layout with a soft halo and a sharp moving highlight.
+    pub fn luminous(&self, s:&str, a:Rect, size:f32, weight:u16, band:(f32,f32), colors:[Color;4]) {
+        let [past,light,future,halo]=colors;
+        let (left,right)=band;
+        let margin=(size*0.74).min((right-left)*0.4).max(3.);
+        let from=(left-margin,a.cy());
+        let to=(right+margin,a.cy());
+        let Ok(layout)=self.gfx.shared.lyric_layout(s,size,weight,a.w,a.h) else{return};
+        let clear=halo.alpha(0.);
+        unsafe {
+            if let Some(glow)=self.gradient(&[(0.,clear),(0.27,halo),(0.73,halo),(1.,clear)],from,to){
+                for (x,y) in [(1.,0.),(-1.,0.),(0.,1.),(0.,-1.),(1.6,1.6),(-1.6,1.6),(1.6,-1.6),(-1.6,-1.6)] {
+                    self.dc.DrawTextLayout(v2(a.x+x,a.y+y),&layout,&glow,D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
+                }
+            }
+            if let Some(brush)=self.gradient(&[(0.,past),(0.22,light),(0.78,light),(1.,future)],from,to){
+                self.dc.DrawTextLayout(v2(a.x,a.y),&layout,&brush,D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
+            }
+        }
+    }
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
         if let Some(cut) = self.gfx.shared.cut.borrow_mut().as_mut() {
             let (w, h) = self.gfx.shared.measure(s, t.size, t.weight, t.wrap.then_some(a.w));
@@ -479,4 +535,32 @@ impl Drop for Painter<'_> {
             self.unclip();
         }
     }
+}
+
+#[test]
+fn repeated_lyric_layouts() -> Result<()> {
+    let sh=unsafe {Shared::new(&D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,None)?)?};
+    let line="안녕 · 星の光 · hello";
+    let make=||sh.lyric_layout(line,16.5,600,300.,22.);
+    let first=make()?;
+    assert_eq!(first,make()?);
+    assert_ne!(first,sh.lyric_layout(line,16.5,600,250.,22.)?);
+    sh.set_locale("ja-JP");
+    assert_ne!(first,make()?);
+    for cached in [false,true] {
+        let start=std::time::Instant::now();
+        for _ in 0..5000 {
+            if cached {
+                std::hint::black_box(make()?);
+            } else {
+                let l=sh.layout(line,16.5,600,None)?;
+                unsafe {l.SetMaxHeight(22.)?;l.SetMaxWidth(300.)?;}
+                std::hint::black_box(l);
+            }
+        }
+        println!("layout cache {cached} {:?}",start.elapsed());
+    }
+    for i in 0..20 {sh.lyric_layout(line,16.5,600,300.+i as f32,22.)?;}
+    assert_eq!(sh.lyric_layouts.borrow().len(),8);
+    Ok(())
 }

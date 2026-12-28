@@ -1,0 +1,21 @@
+SMOOTH - versión modificada por Tashige
+Basada en Smooth 0.6.0 de fursonek y colaboradores: https://github.com/fursonek/smooth
+Código de esta versión: https://github.com/Tashige/smooth-tashige
+Licencia GPL 3.0 (LICENSE.txt). No es la versión oficial y no tiene garantía.
+
+CÓMO USARLA
+1. Descomprime toda la carpeta en un lugar fijo, por ejemplo Documentos.
+2. Abre "Try Smooth.cmd" para probarla sin quitar la barra de Windows.
+3. Si te gusta, ciérrala con "Quit Smooth.cmd" y abre SmoothOffline.exe.
+Si la barra de Windows no regresa al cerrar, usa "Restore taskbar.cmd".
+Windows puede avisar que no conoce el programa, porque no está firmado.
+
+ACTUALIZACIONES
+Smooth le pregunta a GitHub si hay una versión nueva y te avisa. Tú decides si instalarla.
+Se apaga en Settings > About > Look for new versions.
+
+OPCIONES ÚTILES
+- WhatsApp con nombre y mensaje: Settings > Notifications.
+- Música en pantalla completa: Settings > Bar > Pin music above apps.
+  Mantén Ctrl con el ratón encima para agarrarla y arrastrarla.
+- Color de la portada: Settings > Appearance > Colour from the album cover.

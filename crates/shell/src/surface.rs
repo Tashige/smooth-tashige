@@ -806,6 +806,17 @@ impl Surface {
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
     }
+    /// Refresh pixels only. Report changes to the lyric label for accessibility.
+    pub fn music_frame(&mut self,cx:&Cx)->Result<Option<bool>> {
+        if self.what!=What::Island(smooth_core::config::Island::Pill)
+            || views::change(&self.key,&views::key(cx.st,&self.what))!=views::Change::InPlace {
+            return Ok(None);
+        }
+        let old=self.page.out.spots.first().map(|s|s.label.clone());
+        self.page.paint(cx,&self.glass,&self.what,self.rect,false)?;
+        Ok(Some(old.as_deref()!=self.page.out.spots.first().map(|s|s.label.as_str())))
+    }
+
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
         let key = views::key(cx.st, what);

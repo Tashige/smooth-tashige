@@ -193,6 +193,16 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    pub above_fullscreen: bool,
+    /// Keep the music pill alone visible when the rest of the bar is hidden.
+    pub pin_music: bool,
+    /// The pill can be dragged anywhere while something is full screen.
+    pub move_pill: bool,
+    /// Where the middle of the pill is while something is full screen, as parts of the screen's
+    /// width and height. `None`: at its place on the edge.
+    pub pill_at: Option<[f32; 2]>,
+    /// In full screen, clicks go to what is under the pill unless Ctrl is held.
+    pub click_through: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -223,6 +233,10 @@ impl Bar {
 }
 
 impl Bar {
+    /// Where the pill was taken to, if it may be anywhere but on the edge.
+    pub fn pill_place(&self) -> Option<[f32; 2]> {
+        self.pill_at.filter(|_| self.move_pill)
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -231,6 +245,10 @@ impl Bar {
 #[serde(default)]
 pub struct Home {
     pub media: bool,
+    pub auto_lyrics: bool,
+    pub music_bottom: bool,
+    pub reading_enabled: bool,
+    pub large_lyrics: bool,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -261,6 +279,7 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    pub whatsapp_preview: bool,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -282,6 +301,7 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    pub screen_time: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -346,6 +366,11 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            above_fullscreen: false,
+            pin_music: false,
+            move_pill: true,
+            pill_at: None,
+            click_through: true,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -361,7 +386,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, auto_lyrics: true, music_bottom: true, reading_enabled: true, large_lyrics: true, timer: true, stash: true, todo: true, notifications: false, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -371,12 +396,12 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: false, all_apps: true }
     }
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: false, whatsapp_preview: false, codes: false, seconds: 6, agents: Agents::Off, shots: false, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -386,13 +411,13 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: false, screen_time: false }
     }
 }
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: false, claude: false, codex: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -460,6 +485,7 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.bar.pill_at = self.bar.pill_at.filter(|p| p.iter().all(|v| v.is_finite())).map(|p| p.map(|v| v.clamp(0.0, 1.0)));
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
@@ -480,6 +506,56 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn whatsapp_preview_round_trip() {
+        let mut cfg = Config::parse("[alerts]\nin_pill = true");
+        assert!(!cfg.alerts.whatsapp_preview);
+        cfg.alerts.whatsapp_preview = true;
+        let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+        assert!(saved.alerts.whatsapp_preview && saved.alerts.in_pill);
+    }
+    #[test]
+    fn music_pin_is_opt_in_and_independent_of_bar_position() {
+        let mut cfg=Config::parse("[bar]\nreserve_space=true");
+        assert!(!cfg.bar.above_fullscreen && !cfg.bar.pin_music);
+        cfg.bar.pin_music=true;
+        let saved=Config::parse(&toml::to_string(&cfg).unwrap());
+        assert!(saved.bar.pin_music && saved.bar.reserve_space && !saved.bar.above_fullscreen);
+    }
+    #[test]
+    fn the_place_of_the_pill_round_trips() {
+        let mut cfg = Config::parse("[bar]\npin_music = true");
+        assert!(cfg.bar.pill_at.is_none() && cfg.bar.click_through);
+        cfg.bar.pill_at = Some([0.25, 0.5]);
+        cfg.bar.click_through = false;
+        let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+        assert_eq!((saved.bar.pill_at, saved.bar.click_through), (Some([0.25, 0.5]), false));
+        assert_eq!(saved.bar.pill_place(), Some([0.25, 0.5]));
+        cfg.bar.move_pill = false;
+        assert_eq!(cfg.bar.pill_place(), None, "turned off, it stays on the edge");
+        cfg.bar.pill_at = Some([-3.0, 7.0]);
+        cfg.repair();
+        assert_eq!(cfg.bar.pill_at, Some([0.0, 1.0]));
+        cfg.bar.pill_at = Some([f32::NAN, 0.5]);
+        cfg.repair();
+        assert_eq!(cfg.bar.pill_at, None);
+    }
+    #[test]
+    fn lyric_preferences_round_trip() {
+        let mut cfg=Config::parse("[home]\nmusic_bottom = false");
+        assert!(cfg.home.reading_enabled && cfg.home.large_lyrics);
+        let path=std::env::temp_dir().join(format!("smooth-lyrics-test-{}.toml",std::process::id()));
+        for abc in [false,true] {
+            for large in [false,true] {
+                cfg.home.reading_enabled=abc;
+                cfg.home.large_lyrics=large;
+                cfg.save(&path).unwrap();
+                let saved=Config::load(&path);
+                assert_eq!(saved.home,cfg.home);
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
@@ -558,4 +634,14 @@ mod tests {
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
+}
+
+#[test]
+fn offline_preferences() {
+    for c in [Config::default(), Config::parse("[feeds]\ngithub = 'demo'")] {
+        assert!(!c.feeds.clipboard && !c.feeds.screen_time && !c.reads_notifications());
+        assert!(!c.alerts.shots && !c.search.recent && c.general.updates);
+        assert!(!c.ai.t3 && !c.ai.claude && !c.ai.codex);
+    }
+    assert!(Config::parse("[feeds]\nscreen_time = true").feeds.screen_time);
 }

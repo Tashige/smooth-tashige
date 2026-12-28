@@ -1,4 +1,4 @@
-//! Fetching documents, and new versions of the program.
+//! Fetching new versions of the program. Nothing else goes through here.
 use std::ffi::c_void;
 use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;
@@ -23,6 +23,8 @@ impl Drop for Handle {
 }
 
 const LIMIT: usize = 8 << 20;
+/// The only places this asks. What GitHub sends on to from there is its own storage.
+const HOSTS: [&str; 2] = ["api.github.com", "github.com"];
 
 pub fn get(url: &str) -> Result<String> {
     fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -50,6 +52,9 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             return Err(E_INVALIDARG.into());
         }
         let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
+        if !HOSTS.iter().any(|h| host.to_string_lossy().eq_ignore_ascii_case(h)) {
+            return Err(Error::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED));
+        }
         // SAFETY: the host pointer lies inside wide, which outlives this block.
         let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
@@ -119,5 +124,11 @@ mod tests {
     fn only_https_is_fetched() {
         assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
         assert!(fetch("", 10, |_| {}).is_err());
+    }
+    #[test]
+    fn only_github_is_asked() {
+        for url in ["https://example.invalid/", "https://github.com.example.invalid/a", "https://example.invalid/github.com", "https://github.com@example.invalid/"] {
+            assert_eq!(get(url).unwrap_err().code(), windows::Win32::Foundation::E_ACCESSDENIED, "{url}");
+        }
     }
 }

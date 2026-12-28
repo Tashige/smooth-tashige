@@ -9,7 +9,7 @@ fn main() {
         .set("CompanyName", "Smooth contributors")
         .set("OriginalFilename", "smooth.exe")
         .set("InternalName", "smooth")
-        .set("LegalCopyright", "Smooth contributors, GPL-3.0");
+        .set("LegalCopyright", "Smooth contributors, changes by Tashige, GPL-3.0");
     if let Err(e) = r.compile() {
         // The program works without it, for those who build without the resource compiler.
         println!("cargo:warning=no icon: {e}");

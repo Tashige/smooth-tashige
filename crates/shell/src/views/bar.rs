@@ -78,6 +78,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Pill if st.pill()==Pill::Media && (st.cfg.home.large_lyrics || !st.lyrics.guides.is_empty()) =>
+                st.track.as_ref().map(|t| if t.artist.is_empty(){t.title.clone()}else{format!("{} · {}",t.title,t.artist)}),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -114,7 +116,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
                 (
-                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
+                    if t.note.whatsapp() && !st.cfg.alerts.whatsapp_preview { t.note.title.clone() } else { format!("{}: {}. {}", t.note.app, t.note.title, t.note.body) },
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
@@ -128,7 +130,11 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| {
+                let mut label=format!("{} – {}",t.title,t.artist);
+                if let Some(line)=st.lyrics.active(t.now()){label = format!("{label} · ♫ {line}");}
+                label
+            })?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -217,9 +223,11 @@ pub fn net_glyph(st: &State) -> char {
     }
 }
 pub fn volume_glyph(st: &State) -> char {
-    let s = &st.sound;
-    match (s.volume * 100.0) as u32 {
-        _ if s.muted => g::MUTE,
+    glyph_of(st.sound.volume, st.sound.muted)
+}
+pub fn glyph_of(volume: f32, muted: bool) -> char {
+    match (volume * 100.0) as u32 {
+        _ if muted => g::MUTE,
         0 => g::VOLUME[0],
         1..=33 => g::VOLUME[1],
         34..=66 => g::VOLUME[2],
@@ -288,6 +296,41 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+                });
+            }
+            if !st.net.levels.is_empty() || st.net.devices.iter().any(|d| d.connected && d.battery.is_some()) {
+                let mut items = st.net.levels.clone();
+                items.extend(st.net.devices.iter().filter(|d| d.connected).filter_map(|d| Some((d.name.clone(), format!("{}%", d.battery?)))));
+                let detail = items.iter().map(|(n,v)| format!("{n} · {v}")).collect::<Vec<_>>().join("\n");
+                chunk(f, "Baterías", detail, Act::Toggle(What::Quick(Quick::Accessories)), &mut |f| {
+                    for (i,(name,value)) in items.iter().take(2).enumerate() {
+                        if i > 0 { f.gap(10.0); }
+                        let key = name.to_ascii_lowercase();
+                        if key == "viper" || key.contains("mouse") {
+                            f.add(15.0, |ui, r| {
+                                ui.p.stroke(r.center(11.5, 17.0), 5.75, 1.5, c.text);
+                                let wheel = r.center(1.8, 4.5);
+                                ui.p.fill(rect(wheel.x, wheel.y - 3.3, wheel.w, wheel.h), 0.9, c.text);
+                            });
+                        } else if ["gamesir", "pad ", "xbox", "controller", "dualsense"].iter().any(|k| key.contains(*k)) {
+                            f.add(22.0, |ui, r| {
+                                let a = r.center(20.0, 13.0);
+                                ui.p.stroke(a, 5.2, 1.55, c.text);
+                                let (x,y) = (a.x, a.y);
+                                ui.p.fill(rect(x+3.1,y+5.75,5.5,1.5),0.7,c.text);
+                                ui.p.fill(rect(x+5.1,y+3.75,1.5,5.5),0.7,c.text);
+                                ui.p.circle(x+12.8,y+7.8,1.15,c.text);
+                                ui.p.circle(x+15.6,y+5.1,1.15,c.text);
+                            });
+                        } else {
+                            f.text(&name.chars().take(8).collect::<String>(), 12.0, 500, c.dim);
+                        }
+                        let value = value.split(" · ").next().unwrap_or(value);
+                        f.gap(4.0);
+                        let low = value == "Baja" || value == "Vacía" || value.trim_end_matches('%').parse::<u8>().is_ok_and(|v| v <= 15);
+                        f.text(value, 12.5, 600, if low { c.bad } else { c.text });
+                    }
+                    if items.len() > 2 { f.text(&format!(" +{}", items.len()-2), 12.0, 500, c.dim); }
                 });
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
@@ -540,9 +583,15 @@ pub fn greeting(st: &State) -> String {
         format!("{hello}, {name}")
     }
 }
-/// The colour of the album cover, if that is wanted and there is one.
+/// The colour of the album cover, if that is wanted and there is one. Else the green of the music players.
 pub fn music_color(st: &State) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
+    if let Some(tint) = st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour) {
+        return tint;
+    }
+    if st.track.as_ref().is_some_and(|t|smooth_platform::media::music_player(&t.app)) {
+        return smooth_core::color::rgb(if st.pal.dark {0x49df91} else {0x087549});
+    }
+    st.pal.accent
 }
 
 /// Where the picture of a screenshot sits in the pill.
@@ -590,33 +639,80 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+            let now = t.now();
+            let ink = st.cover.as_ref().and_then(|k| k.2).filter(|_|st.cfg.look.album_colour).unwrap_or(c.accent);
+            let tint = ink.mix(c.text, if c.dark {0.34} else {0.24});
+            let timed = !st.lyrics.lines.is_empty();
+
+            f.gap(5.);
+            f.add(37., |ui,r| {
+                let cover = r.center(30.,30.);
+                ui.p.ring(r.cx(), r.cy(), 17.5, 1.8, if t.duration>0. {(now/t.duration).clamp(0.,1.) as f32} else {0.}, tint,c.track);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
+                    Some(k)=>ui.p.image(&k.1,cover,15.,1.),
+                    None=>ui.picture(&IconRef::App(t.app.clone()),cover),
                 }
             });
-            f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
-            f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-                let style = Ui::style(13.0, 600, c.text, Align::Left);
-                if full > r.w && st.cfg.look.marquee && st.look.animations {
-                    ui.out.marquee = Some((title, t.title.clone(), style));
+            f.gap(10.);
+            let width=if timed {300.} else {
+                let w=f.sh.measure(&t.title,13.,600,None).0.max(f.sh.measure(&t.artist,11.5,400,None).0);
+                (w+10.).clamp(84.,220.)
+            };
+            f.add(width, |ui,r| {
+
+                let active=st.lyrics.current(now);
+                let has_guide=|i| st.lyrics.guides.get(i).is_some_and(|s:&crate::reading::Guide|!s.is_empty());
+                let guide_idx=active.filter(|&i|has_guide(i));
+                let large=timed && st.cfg.home.large_lyrics;
+                let first=st.lyrics.lines.first().map_or(0.,|v|(v.0-st.lyrics.shift) as f64/1000.);
+                let animated=st.look.animations;
+                let next=active.map_or(0,|i|i+1);
+                let before_guide=if animated && has_guide(next) {
+                    let remaining=(st.lyrics.lines[next].0-st.lyrics.shift) as f64/1000.-now;
+                    let t=(remaining/0.65).clamp(0.,1.) as f32;
+                    t*t*(3.-2.*t)
+                } else {1.};
+                let fade=if large {intro_fade(now,first,animated)}else{0.};
+                let expand=if guide_idx.is_none(){fade*before_guide}else{0.};
+                let title_alpha=if guide_idx.is_some(){0.}else{(1.-fade*1.45).max(0.)*before_guide};
+                let head=if large {rect(r.x,0.,r.w,20.)} else {rect(r.x,4.,r.w,16.)};
+                let size=if large {14.5}else if timed {11.5}else{13.};
+                let style=Ui::style(size,600,if timed{tint.alpha(tint.a*title_alpha)}else{c.text},Align::Left);
+                if guide_idx.is_some() || title_alpha>0. {
+                if let Some(i)=guide_idx {sing_guide(ui,head,i,now,size,false,tint);} else {
+                let header=if timed && !t.artist.is_empty(){ format!("{}  ·  {}",t.title,t.artist) }else{t.title.clone()};
+                if st.cfg.look.marquee && st.look.animations && ui.p.measure(&header,size,600)>r.w {
+                    ui.out.marquee=Some((head,header,style));
+                } else {ui.p.text(&header,head,style);} }
+                 }
+                let row=if large {rect(r.x,19.-18.*expand,r.w,23.+17.*expand)}else{rect(r.x,19.,r.w,22.)};
+                if let Some(i)=st.lyrics.current(now) {
+                    // Only anticipate the vertical movement. The glow uses the actual song clock.
+                    let pos=if st.look.animations && t.playing {st.lyrics.scroll_position(now+0.30)} else {i as f32};
+                    ui.p.clip(row);
+                    for j in [pos.floor() as usize,pos.floor() as usize+1] {
+                        let Some((_,words,_))=st.lyrics.lines.get(j) else {continue};
+                        let delta=j as f32-pos;
+                        let opacity=(1.-delta.abs()).clamp(0.,1.);
+                        if opacity<=0.001 {continue;}
+                        let band=row.offset(0.,(if large {21.+8.*expand}else{18.})*delta);
+                        if words.is_empty(){
+                            ui.text("♫  · · ·",band,12.,450,c.dim.alpha(c.dim.a*opacity));
+                            continue;
+                        }
+                        let (min_size,max_size)=if large {(15.+3.*expand,16.5+4.5*expand)}else{(12.5,14.)};
+                        let size=(max_size*r.w/ui.p.measure(words,max_size,600).max(1.)).clamp(min_size,max_size);
+                        sing_layer(ui,band,j,now,size,600,false,tint,opacity,false);
+                    }
+                    ui.p.unclip();
                 } else {
-                    ui.p.text(&t.title, title, style);
-                }
-                if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
+                    let sub=if st.lyrics.loading {"Looking for lyrics…"} else if timed {"♫  · · ·"} else {&t.artist};
+                    ui.text(sub,row,12.,450,c.dim);
                 }
             });
-            f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(16.0);
+            f.gap(10.);
+            f.add(26.,|ui,r|ui.out.wave=Some((r.center(26.,20.),tint)));
+            f.gap(14.);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -662,6 +758,10 @@ fn pill(f: &mut Flow, st: &State) {
             let body = n.body.replace('\n', " · ");
             let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
+                if n.whatsapp() && (!st.cfg.alerts.whatsapp_preview || body.is_empty()) {
+                    ui.text(&n.title, rect(r.x, 21.0, r.w, 20.0), 14.0, 600, c.text);
+                    return;
+                }
                 ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
@@ -780,9 +880,119 @@ mod tests {
     }
 
     #[test]
+    fn the_cover_decides_the_colour_of_the_music() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let red = smooth_core::color::rgb(0xe06070);
+        let green = smooth_core::color::rgb(0x49df91);
+        st.track = Some(smooth_platform::media::Track {
+            app: "spotifast.exe".into(), title: String::new(), artist: String::new(), album: String::new(), cover: None, playing: true, position: 0.0, duration: 0.0,
+            at: std::time::Instant::now(), can_next: false, can_prev: false, can_seek: false, sources: 1,
+        });
+        let cover = std::sync::Arc::new(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] });
+        let bitmap = smooth_compose::painter::Bitmap::new(1, 1, vec![255; 4]);
+        assert_eq!(music_color(&st), green, "no cover yet");
+        st.cover = Some((cover.clone(), bitmap, Some(red)));
+        assert_eq!(music_color(&st), red);
+        st.cfg.look.album_colour = false;
+        assert_eq!(music_color(&st), green, "not wanted");
+        st.cfg.look.album_colour = true;
+        st.cover.as_mut().unwrap().2 = None;
+        assert_eq!(music_color(&st), green, "a grey cover has no colour");
+    }
+    #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
     }
+}
+
+fn intro_fade(now:f64,first:f64,animated:bool)->f32 {
+    let elapsed=now-first.max(4.);
+    if !animated {return if elapsed>=0. {1.}else{0.};}
+    let t=(elapsed/1.05).clamp(0.,1.) as f32;
+    t*t*(3.-2.*t)
+}
+
+#[test]
+fn intro_eases_after_music_starts(){
+    for first in [0.0_f64,12.] {
+        let start=first.max(4.);
+        assert_eq!(intro_fade(start,first,true),0.);
+        assert_eq!(intro_fade(start+1.1,first,true),1.);
+        for frame in 0..70 {
+            let now=start+frame as f64/60.;
+            let step=intro_fade(now+1./60.,first,true)-intro_fade(now,first,true);
+            assert!((0.0..0.025).contains(&step));
+        }
+    }
+}
+
+// Blend neighbouring cues across the word boundary without shifting the type.
+pub(super) fn sing(ui:&mut Ui, row:Rect, i:usize, now:f64, size:f32, weight:u16, center:bool, accent:Color) {
+    sing_layer(ui,row,i,now,size,weight,center,accent,1.,false);
+}
+pub(super) fn sing_guide(ui:&mut Ui,row:Rect,i:usize,now:f64,size:f32,center:bool,accent:Color){
+    sing_layer(ui,row,i,now,size,600,center,accent,1.,true);
+}
+
+fn sing_layer(ui:&mut Ui,row:Rect,i:usize,now:f64,size:f32,weight:u16,center:bool,accent:Color,opacity:f32,roman:bool){
+    let l=&ui.st.lyrics;
+    let guide=if roman {l.guides.get(i)} else {None};
+    let words:&str=guide.map_or(l.lines[i].1.as_str(),|s|&**s);
+    let width=ui.p.measure(words,size,weight);
+    let ink=if ui.c.dark {Color::WHITE} else {Color::BLACK};
+    let current=l.word(i,now);
+    let Some(w)=current else {
+        let color=if l.lines[i].2.is_empty(){accent.mix(ink,0.48)}else{ui.c.dim};
+        let color=color.alpha(color.a*opacity);
+        if width>row.w && ui.st.look.animations {
+            let start=l.lines[i].0;
+            let duration=l.lines.get(i+1).map_or(5000,|v|v.0-start).max(1);
+            let f=(((now*1000.+l.shift as f64-start as f64)/duration as f64-0.08)/0.84).clamp(0.,1.) as f32;
+            ui.p.clip(row);
+            ui.text(words,rect(row.x-(width-row.w)*f*f*(3.-2.*f),row.y,width+4.,row.h),size,weight,color);
+            ui.p.unclip();
+        } else if center {ui.center(words,row,size,weight,color);}else{ui.text(words,row,size,weight,color);}
+        return
+    };
+    // Seven timing samples often land on the same word. Measure each span once.
+    let mut measured=[((0usize,0usize),(0f32,0f32));7];
+    let mut used=0;
+    let mut edges=|lo,hi| {
+        let (lo,hi)=match guide {
+            Some(g)=>g.span(lo).unwrap_or((0,words.len())),
+            None=>(lo,hi)
+        };
+        if let Some((_,pair))=measured[..used].iter().find(|(k,_)|*k==(lo,hi)){return *pair;}
+        let pair=(ui.p.measure(&words[..lo],size,weight),ui.p.measure(words[..hi].trim_end(),size,weight));
+        if used<measured.len(){measured[used]=((lo,hi),pair);used+=1;}
+        pair
+    };
+    let (mut left,mut right)=edges(w.left,w.right);
+    let mut focus=left+(right-left)*w.phase;
+    if ui.st.look.animations {
+        let mut count=1.;
+        let mut weight_sum=1.;
+        for (dt,amount) in [(-0.12,0.18),(-0.08,0.46),(-0.04,0.82),(0.04,0.82),(0.08,0.46),(0.12,0.18)] {
+            if let Some(v)=l.word(i,now+dt){
+                let (a,b)=edges(v.left,v.right);
+                left+=a*amount;right+=b*amount;
+                focus+=a+(b-a)*v.phase;
+                weight_sum+=amount;count+=1.;
+            }
+        }
+        left/=weight_sum;right/=weight_sum;focus/=count;
+    } else {focus=(left+right)*0.5;}
+    let overflow=(width+2.-row.w).max(0.);
+    let shift=(focus-row.w*0.44).clamp(0.,overflow);
+    let x=if center && overflow==0. {row.cx()-width/2.}else{row.x-shift};
+    let bounds=rect(x,row.y,width+4.,row.h);
+    let bright=accent.mix(ink,if ui.c.dark {0.7}else{0.48});
+    let glow=accent.mix(ink,0.18).alpha(if ui.c.dark {0.16}else{0.085});
+    ui.p.clip(row);
+    ui.p.luminous(words,bounds,size,weight,(x+left,x+right),[ui.c.text.alpha(0.80),bright,ui.c.text.alpha(0.46),glow].map(|c|c.alpha(c.a*opacity)));
+    ui.p.unclip();
 }

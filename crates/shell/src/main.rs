@@ -9,6 +9,11 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod lyrics;
+mod lrclib;
+mod ttml;
+mod reading;
+mod qrc;
 mod overlay;
 mod pick;
 mod render;
@@ -27,13 +32,12 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
-const HELP: &str = "smooth [option]
+const HELP: &str = "SmoothOffline [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --lyrics      open the lyrics panel of the running copy
   --quit        end the running copy
   --restore     bring the Windows taskbar back
-  --install     copy to your programs, with a shortcut
-  --uninstall   remove that copy
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -47,12 +51,7 @@ fn main() {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
-    let end = |r: windows::core::Result<()>| {
-        if let Err(e) = r {
-            install::failed(&e);
-            std::process::exit(1);
-        }
-    };
+
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
@@ -67,15 +66,13 @@ fn main() {
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),
+        "--lyrics" => { let _ = win::call(win::Call::Lyrics); }
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
                 guard::ended(pid, Duration::from_secs(10));
             }
         }
-        "--install" => end(install::install()),
-        "--uninstall" => end(install::uninstall()),
-        "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {

@@ -15,7 +15,6 @@ use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, 
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
-use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
@@ -36,6 +35,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    MusicFrame,
+    StartCheck,
+    /// See whether the floating pill is being reached for.
+    Reach,
     Minute,
     Second,
     Stats,
@@ -122,6 +125,7 @@ struct Passing {
 
 pub struct Services {
     pub audio: Sender<audio::Cmd>,
+    pub spotifast: Sender<os::spotifast::Cmd>,
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
     /// While something needs them.
@@ -181,6 +185,8 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    /// The copy of Spotifast whose volume is being watched.
+    tuned: Option<String>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -247,6 +253,7 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
+        let _ = std::fs::create_dir_all(crate::lyrics::folder());
         let cfg = Config::load(&file("config.toml"));
         let look = util::system_look();
         win::register()?;
@@ -259,12 +266,11 @@ impl App {
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
-        st.screen = store::load(&file("screen.json"));
+        if st.cfg.feeds.screen_time { st.screen = store::load(&file("screen.json")); }
         st.battery = power::battery();
-        st.claude_ready = crate::install::claude_ready();
-        st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
+            spotifast: os::spotifast::start(link.post(Msg::Spotifast)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
@@ -298,6 +304,7 @@ impl App {
             switch_cursor: None,
             key_used: false,
             turned: 0,
+            tuned: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -433,7 +440,12 @@ impl App {
         if self.dirty != 0 {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
-            self.refresh(dirty);
+            if dirty == topic::MUSIC_FRAME && self.repaint_music_only() {
+                self.demand();
+            } else {
+                let dirty=if dirty & topic::MUSIC_FRAME!=0 {dirty | topic::MEDIA} else {dirty};
+                self.refresh(dirty);
+            }
         }
         let now = Instant::now();
         let mut next = None::<Instant>;
@@ -443,6 +455,26 @@ impl App {
             }
         }
         self.timers.iter().map(|t| t.1).chain(next).min()
+    }
+
+    // The song clock alone never changes the compact pill's geometry.
+    // Real UI changes, open panels, and device loss use the normal layout path.
+    fn repaint_music_only(&mut self) -> bool {
+        if self.shown.panel.is_some() || self.shown.menu.is_some() || self.shown.picker.is_some()
+            || self.shown.held.is_some() || self.shown.pill.is_some() || self.shown.cargo.is_some() || self.st.pill()!=Pill::Media {
+            return false;
+        }
+        let mut label_changed=false;
+        for screen in &mut self.screens {
+            if !screen.side.shows(Island::Pill) {continue;}
+            match screen.with(&self.st,self.motion,Slot::Bar(Island::Pill),|cx,s|s.music_frame(cx)) {
+                Some(Ok(Some(changed)))=>label_changed|=changed,
+                Some(Err(_)) | Some(Ok(None))=>return false,
+                None=>{}
+            }
+        }
+        if label_changed {crate::uia::publish(self);}
+        true
     }
 
     fn refresh(&mut self, dirty: u32) {
@@ -512,6 +544,15 @@ impl App {
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
+        let music_visible=self.visible && playing && (!self.game || self.st.cfg.bar.pin_music)
+            && self.screens.iter().any(|s|s.side.shows(Island::Pill));
+        let media_pill=music_visible && self.st.pill()==Pill::Media;
+        if media_pill || (music_visible && home && self.st.cfg.home.media) {
+            let synced = !self.st.lyrics.lines.is_empty();
+            self.after(Tick::MusicFrame, if self.motion.reduced {120} else if synced && ((home && self.st.lyrics.expanded) || media_pill) {16} else if synced {25} else if home {65} else {180});
+        } else {
+            self.cancel(Tick::MusicFrame);
+        }
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
@@ -526,7 +567,7 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let dance = self.visible && (!self.game || self.st.cfg.bar.pin_music) && playing && !self.motion.reduced && (self.screens.iter().any(|s| s.has_wave()) || home && self.st.cfg.home.media);
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
@@ -545,6 +586,18 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::StartCheck => {
+                // A delayed Windows Start activation can close Smooth after Win-up.
+                // Retry once, only when Start itself actually took the foreground.
+                if self.st.cfg.general.win_key && !self.run.trial && self.shown.menu.is_none()
+                    && matches!(self.panel(), None | Some(What::Start)) && wins::native_start_in_front() {
+                    let prior = self.before;
+                    self.open(What::Start,Some(self.here()),None);
+                    self.before = prior;
+                }
+            }
+            Tick::Reach => self.reach(),
+            Tick::MusicFrame => self.dirty |= topic::MUSIC_FRAME,
             Tick::Minute => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
@@ -608,6 +661,9 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                for s in &mut self.screens {
+                    s.check_strip(&self.st);
+                }
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -811,6 +867,12 @@ impl App {
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::Lyrics) => {
+                if self.st.cfg.home.media && self.st.track.is_some() {
+                    self.st.lyrics.expanded = true;
+                    self.open(What::Home, Some(self.here()), None);
+                }
+            }
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -922,7 +984,24 @@ impl App {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
             }
+            Msg::Lyrics(key,result) => {
+                if key==st.lyrics.key {
+                    st.lyrics.loading=false;
+                    match result {
+                        Ok(mut options)=>{st.lyrics.version=0;st.lyrics.lines=options.remove(0);st.lyrics.guides=crate::reading::guides(&st.lyrics.lines,st.cfg.home.reading_enabled);st.lyrics.others=options;st.lyrics.status="Synced lyrics";},
+                        Err(msg)=>{st.lyrics.others.clear();st.lyrics.lines.clear();st.lyrics.guides.clear();st.lyrics.status=msg;}
+                    }
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Msg::Track(t) => {
+                if let Some(song)=&t {
+                    let key=format!("{}\0{}\0{}\0{}\0{}",song.app,song.artist,song.title,song.album,song.duration.round() as i64);
+                    if key!=st.lyrics.key {
+                        st.lyrics=crate::lyrics::Lyrics{key:key.clone(),expanded:st.lyrics.expanded,loading:true,..Default::default()};
+                        crate::lyrics::request(&self.link,key,song,st.cfg.home.media && st.cfg.home.auto_lyrics);
+                    }
+                } else { crate::lyrics::cancel(); st.lyrics=Default::default(); }
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -935,6 +1014,7 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                self.tune();
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -955,6 +1035,14 @@ impl App {
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
+                    self.tune();
+                }
+            }
+            Msg::Spotifast(v) => {
+                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Spotifast, ..));
+                if !mine && st.spotifast != v {
+                    st.spotifast = v;
+                    self.dirty |= topic::SOUND;
                 }
             }
             Msg::Net(n) => {
@@ -1448,6 +1536,7 @@ impl App {
         let foreground = wins::foreground();
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
+        let front_screen=wins::fullscreen(front);
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
@@ -1457,17 +1546,18 @@ impl App {
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            if front_screen==Some(s.m.id) || top.filter(|&h| h!=front).is_some_and(|h| wins::fullscreen(h)==Some(s.m.id)) {
                 covered.push(s.m.id);
             }
         }
         let front_is_game = !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
-            wins::fullscreen(front).is_some() && known || wins::game_running()
+            front_screen.is_some() && known || wins::game_running()
         };
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
-        let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
+        let pinned = self.st.cfg.bar.hide == Hide::Never && self.st.cfg.bar.above_fullscreen && !self.run.trial;
+        let game = step_aside_game(self.st.cfg.games.step_aside && !pinned, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
         if game != self.game {
             self.game = game;
             if game {
@@ -1481,6 +1571,9 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
+        if !pinned && self.revealed.is_some_and(|m|covered.contains(&m)) {
+            self.revealed=None;
+        }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
@@ -1491,18 +1584,22 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
+        if pinned { covered.clear(); }
         self.covered = covered;
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+        if !pinned && self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && front_screen == Some(p.monitor)) {
             self.close(false);
         }
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        let music_pinned=self.st.cfg.bar.pin_music && !self.run.trial && self.st.pill()==Pill::Media && self.st.track.as_ref().is_some_and(|t|t.playing);
+        let alert_pinned=!self.run.trial && !self.quiet() && matches!(self.st.pill(),Pill::Code | Pill::Toast);
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
+            let floated = self.screens[n].floats();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
@@ -1519,21 +1616,57 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
-            let side = Side::of(Scene {
+            let side = Side::for_bar(Scene {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
-            });
+            }, full, music_pinned || (full && alert_pinned));
             if s.side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
                 self.dirty |= topic::CLOCK;
             }
+            if self.screens[n].floats() != floated {
+                self.dirty |= topic::VIEW;
+            }
             if pointed {
                 self.after(Tick::Look, 400);
             }
+        }
+        self.reach();
+    }
+    /// Clicks go through the pill above a full screen, until Ctrl is held with the pointer on it.
+    fn reach(&mut self) {
+        // What is pressed or dragged stays in hand.
+        let busy = !matches!(self.grab, crate::input::Grab::None);
+        let on = self.st.cfg.bar.click_through;
+        let ctrl = util::down(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL);
+        let at = self.pointer();
+        let mut any = false;
+        let mut left = vec![];
+        for (n, s) in self.screens.iter_mut().enumerate() {
+            let floats = on && s.floats();
+            any |= floats;
+            if busy {
+                continue;
+            }
+            let (x, y) = s.desktop_point(at.0, at.1);
+            let wanted = ctrl && s.island(Island::Pill).is_some_and(|r| r.contains(x, y));
+            let through = floats && !wanted;
+            if s.let_through(&self.st, through) && through {
+                left.push(n);
+            }
+            if self.game {
+                s.in_game();
+            }
+        }
+        for n in left {
+            self.point(n, None);
+        }
+        if any {
+            self.after(Tick::Reach, 80);
         }
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
@@ -1588,7 +1721,7 @@ impl App {
         let now = util::now();
         let secs = now - self.used.1;
         self.used.1 = now;
-        if self.visible && (1..=300).contains(&secs) && util::idle_seconds() < 180 && !self.used.0.is_empty() {
+        if self.st.cfg.feeds.screen_time && self.visible && (1..=300).contains(&secs) && util::idle_seconds() < 180 && !self.used.0.is_empty() {
             let id = self.used.0.clone();
             self.st.screen.add(self.st.today(), &id, secs);
             self.unsaved.screen = true;
@@ -1689,11 +1822,21 @@ impl App {
         self.soft = true;
         self.dirty |= topic::VIEW;
     }
+    /// Ask Spotifast for its volume, but only while the player is on show.
+    fn tune(&mut self) {
+        let home = self.panel() == Some(&What::Home);
+        let path = if home { self.st.spotifast_path() } else { None };
+        if path != self.tuned {
+            self.tuned.clone_from(&path);
+            let _ = self.to.spotifast.send(os::spotifast::Cmd::Watch(path));
+        }
+    }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
+        let watch = matches!(w, What::Quick(Quick::Sound) | What::Home);
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
+        self.tune();
         match w {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -1713,6 +1856,7 @@ impl App {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
+                    Quick::Accessories => { let _ = self.to.net.send(net::Cmd::Devices); }
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
@@ -1739,8 +1883,6 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
-                self.st.autostart = crate::install::autostart();
-                self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
         }
@@ -1761,6 +1903,7 @@ impl App {
             self.set(|c| c.general.welcomed = true);
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        self.tune();
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;
@@ -1821,7 +1964,10 @@ impl App {
         }
         match e {
             notify::Event::Denied => self.st.notes_denied = true,
-            notify::Event::All(v, new) => {
+            notify::Event::All(mut v, new) => {
+                if !self.st.cfg.alerts.whatsapp_preview {
+                    for note in &mut v { note.hide_message(); }
+                }
                 self.st.notes_denied = false;
                 self.st.notes = v;
                 // Pictures of people go when their messages do.
@@ -1839,7 +1985,8 @@ impl App {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
     /// Let the pill say something.
-    pub fn toast(&mut self, n: notify::Note) {
+    pub fn toast(&mut self, mut n: notify::Note) {
+        if !self.st.cfg.alerts.whatsapp_preview { n.hide_message(); }
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
         let text = format!("{}\n{}", n.title, n.body);
@@ -1853,10 +2000,10 @@ impl App {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-        if self.st.cfg.alerts.codes {
+        if self.st.cfg.alerts.codes && !n.whatsapp() {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
-                let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
-                self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
+                let from = n.app.clone();
+                // Offer the code transiently. Never add it automatically to Stash.
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.dirty |= topic::PILL;
                 return;
@@ -2025,7 +2172,6 @@ impl App {
         let own = Version::own();
         let news = self.memory.begin(own);
         if self.memory != was {
-            crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
@@ -2114,6 +2260,12 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.alerts.whatsapp_preview && !now.alerts.whatsapp_preview {
+            for n in &mut self.st.notes { n.hide_message(); }
+            if let Some(t) = &mut self.st.toast { t.note.hide_message(); }
+            self.said.0.clear();
+            self.dirty |= topic::NOTES | topic::PILL;
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -2134,7 +2286,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.above_fullscreen, c.bar.pin_music)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2147,6 +2299,19 @@ impl App {
             self.st.weather = None;
             self.st.towns.clear();
             self.later(Tick::Weather, 0);
+        }
+        if (was.home.media,was.home.auto_lyrics)!=(now.home.media,now.home.auto_lyrics) {
+            crate::lyrics::cancel();
+            if let Some(t)=&self.st.track {
+                self.st.lyrics.loading=true;
+                crate::lyrics::request(&self.link,self.st.lyrics.key.clone(),t,now.home.media && now.home.auto_lyrics);
+            }
+        }
+        if was.feeds.screen_time != now.feeds.screen_time {
+            self.unsaved.screen = false;
+            self.used.1 = util::now();
+            self.st.screen = if now.feeds.screen_time { store::load(&file("screen.json")) } else { Default::default() };
+            self.dirty |= topic::SCREEN;
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
@@ -2319,4 +2484,24 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
     }
+}
+
+#[test]
+fn whatsapp_private_preview() {
+    let mut n = notify::Note { id: 1, app: "Brave".into(), aumid: "Brave".into(), title: "Ana: secreto".into(), body: "Código 123456\nweb.whatsapp.com".into(), at: 0, face: None, link: None };
+    n.hide_message();
+    assert!(n.whatsapp() && n.body.is_empty());
+    assert_eq!(n.title, "Ana");
+    n.app = "Chat".into();
+    n.aumid = "5319275A.WhatsAppDesktop_test".into();
+    n.title = "Luis\ntexto".into();
+    n.body = "privado".into();
+    n.hide_message();
+    assert_eq!(n.title, "Luis");
+    assert!(n.body.is_empty());
+    n.app = "Gmail".into();
+    n.aumid = "Brave".into();
+    n.body = "Código de prueba".into();
+    n.hide_message();
+    assert_eq!(n.body, "Código de prueba");
 }

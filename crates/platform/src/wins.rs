@@ -474,6 +474,17 @@ pub fn shell_overlay(h: isize) -> bool {
     }
 }
 
+/// Check only the foreground Start menu; leave Search and Task View alone.
+pub fn native_start_in_front() -> bool {
+    let h = foreground();
+    if h == 0 { return false; }
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd(h), Some(&mut pid));
+        pid != 0 && process_path(pid).is_some_and(|p|file_stem(&p).eq_ignore_ascii_case("StartMenuExperienceHost"))
+    }
+}
+
 /// Windows itself says a full-screen game is running.
 pub fn game_running() -> bool {
     unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }

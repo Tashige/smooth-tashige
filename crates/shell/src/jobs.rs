@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -24,9 +24,12 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 pub enum Msg {
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
+    Lyrics(String,Result<Vec<crate::lyrics::Lines>,&'static str>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
+    /// The volume Spotifast keeps for itself, if it says.
+    Spotifast(Option<f32>),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
@@ -316,60 +319,70 @@ pub fn files(link: &Link, query: String) {
     });
 }
 
-pub fn weather(link: &Link, t: &Town) {
-    let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
-        t.lat, t.lon
-    );
+pub fn valid_name(name: &str, ext: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || stem.starts_with("COM") && stem[3..].chars().count()==1 && stem[3..].chars().all(char::is_numeric) || stem.starts_with("LPT") && stem[3..].chars().count()==1 && stem[3..].chars().all(char::is_numeric) {return false;}
+    name.len() > ext.len() && name.len() < 160 && name.to_ascii_lowercase().ends_with(ext)
+        && name.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+        && !name.starts_with('.') && !name.contains("..")
+}
+fn snapshot(name: &str, ext: &str) -> Option<String> {
+    use std::io::Read;
+    use std::os::windows::fs::MetadataExt;
+    if !valid_name(name, ext) {return None;}
+    let path = data_dir().join(name);
+    let info = path.symlink_metadata().ok()?;
+    if !info.is_file() || info.file_attributes() & 0x1400 != 0 || info.len() > 8388608 {return None;}
+    let mut s = String::new();
+    use std::os::windows::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(0x00200000).open(path).ok()?;
+    let checked = file.metadata().ok()?;
+    if !checked.is_file() || checked.file_attributes() & 0x1400 != 0 {return None;}
+    file.take(8388609).read_to_string(&mut s).ok()?;
+    (s.len() <= 8388608).then_some(s)
+}
+#[test]
+fn local_names() {
+    assert!(valid_name("My Calendar.ics",".ics"));
+    for s in ["../a.ics",r"\\host\share\a.ics","https://a.ics","a.exe","a:stream.ics","NUL.ics","COM1.ics","lpt9.ics"] {
+        assert!(!valid_name(s,".ics"));
+    }
+}
+pub fn weather(link: &Link, _: &Town) {
     let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    thread("weather", move || link.send(Msg::Weather(snapshot("weather.json",".json").and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    // It knows `zh`, but not `zh-tw`.
-    let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
-    thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    let name = name.trim().to_owned();
+    thread("towns", move || {
+        let mut towns = Vec::new();
+        if !name.is_empty() && snapshot("weather.json",".json").and_then(|j| feeds::weather(&j)).is_some() {
+            towns.push(Town {name: format!("{name} (saved)"), region:"Local weather.json".into(),lat:0.,lon:0.});
+        }
+        link.send(Msg::Towns(towns));
+    });
 }
-/// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     let link = link.clone();
     thread("calendars", move || {
         let today = Date::of(os::util::local_now());
-        let dir = data_dir().join("calendars");
-        let _ = std::fs::create_dir_all(&dir);
         let mut all = vec![];
         for u in &urls {
-            let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
-                Ok(t) if t.contains("BEGIN:VCALENDAR") => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
-                    t
-                }
-                _ => std::fs::read_to_string(&copy).unwrap_or_default(),
-            };
+            let Some(text) = snapshot(u,".ics") else {continue};
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
         }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(all));
     });
 }
-fn hash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
-}
 pub fn github(link: &Link, user: &str) {
-    if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return;
-    }
-    let url = format!("https://github.com/users/{user}/contributions");
+    let file = format!("github-{user}.html");
     let link = link.clone();
     thread("github", move || {
-        if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(feeds::contributions(&t)));
-        }
+        link.send(Msg::Github(feeds::contributions(&snapshot(&file,".html").unwrap_or_default())));
     });
 }
-
 /// Where the status line command leaves what Claude Code told it.
 pub fn claude_file() -> PathBuf {
     data_dir().join("claude.json")
@@ -409,7 +422,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
-        let app = claude_app_file();
+        let app = cfg.claude.then(claude_app_file).flatten();
         let claude = app.is_some();
         let mut all = vec![];
         if cfg.claude {
@@ -421,7 +434,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         if let Some(home) = &home {
             all.extend(codex(home.join("sessions"), codex_since));
         }
-        let files = t3_files();
+        let files = cfg.t3.then(t3_files).flatten();
         let mut t3: Vec<Plan> = files.iter().flatten().filter_map(|f| usage::t3(&std::fs::read_to_string(f).ok()?)).collect();
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
@@ -431,10 +444,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(t3);
         }
         for s in &cfg.sources {
-            let own = match s.starts_with("https://") {
-                true => usage::own(&fetched(s), s, os::util::now()),
-                false => std::fs::read_to_string(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
-            };
+            let own = snapshot(s,".json").map(|t| usage::own(&t,s,age(&data_dir().join(s)).unwrap_or(0))).unwrap_or_default();
             found.own.push(own.len());
             all.extend(own);
         }
@@ -451,18 +461,6 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             link.send(Msg::Limits(all, found));
         }
     });
-}
-/// A page, asked for at most every five minutes.
-fn fetched(url: &str) -> String {
-    static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
-    let mut kept = KEPT.lock().unwrap();
-    if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
-        return k.2.clone();
-    }
-    let text = os::web::get(url).unwrap_or_default();
-    kept.retain(|k| k.0 != url);
-    kept.push((url.into(), Instant::now(), text.clone()));
-    text
 }
 type Dated = (std::time::SystemTime, PathBuf);
 /// In the folder of the Claude app: there is one for each edition of it.

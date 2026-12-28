@@ -39,6 +39,8 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// The pill above a full screen, and how far from its middle it was taken.
+    Pill(f32, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -138,6 +140,15 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
+                    (Slot::Bar(Island::Pill), None) if far > ISLAND_DRAG && self.st.cfg.bar.move_pill && self.screens[n].floats() => {
+                        let (place, px, py) = (*place, *px, *py);
+                        let Some(r) = self.screens[n].island(Island::Pill) else { return };
+                        self.hide_tip();
+                        self.squeeze(n, Slot::Bar(Island::Pill), false);
+                        self.feel(n, Slot::Bar(Island::Pill), place, None);
+                        self.grab = Grab::Pill(px - r.cx(), py - r.cy());
+                        self.drag_pill(n, x, y);
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
@@ -176,6 +187,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
+            Grab::Pill(..) => self.drag_pill(n, x, y),
             Grab::Window => {}
         }
     }
@@ -479,6 +491,7 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Pill(..) => self.drop_pill(),
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -507,6 +520,7 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Pill(..) => self.drop_pill(),
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
@@ -531,9 +545,15 @@ impl App {
             }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
-                    x.volume = v;
+                    // Moving it also ends the silence.
+                    (x.volume, x.muted) = (v, false);
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
+                self.dirty |= topic::SOUND;
+            }
+            Slide::Spotifast => {
+                self.st.spotifast = Some(v);
+                let _ = self.to.spotifast.send(smooth_platform::spotifast::Cmd::Volume(v));
                 self.dirty |= topic::SOUND;
             }
             Slide::Brightness(m) => {
@@ -601,6 +621,20 @@ impl App {
         if order != self.st.cfg.bar.order {
             self.set(|c| c.bar.order = order);
         }
+    }
+
+    fn drag_pill(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::Pill(dx, dy) = self.grab else { return };
+        let s = &self.screens[n];
+        let at = [(x - dx) / s.ctx.w, (y - dy) / s.ctx.h].map(|v| v.clamp(0.0, 1.0));
+        self.shown.pill = Some((s.m.id, at));
+        self.dirty |= topic::VIEW;
+    }
+    fn drop_pill(&mut self) {
+        if let Some((_, at)) = self.shown.pill.take() {
+            self.set(|c| c.bar.pill_at = Some(at));
+        }
+        self.dirty |= topic::VIEW;
     }
 
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
@@ -1041,7 +1075,13 @@ impl App {
             }
         };
         match k {
-            Key::Win => toggle(self, What::Start, true),
+            Key::Win => {
+                self.cancel(Tick::StartCheck);
+                toggle(self, What::Start, true);
+                if self.panel()==Some(&What::Start) && self.st.cfg.general.win_key {
+                    self.after(Tick::StartCheck,180);
+                }
+            }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),

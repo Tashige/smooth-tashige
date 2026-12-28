@@ -53,6 +53,7 @@ pub enum Quick {
     Tray,
     Wifi,
     Bluetooth,
+    Accessories,
     Sound,
     Power,
 }
@@ -123,6 +124,8 @@ pub enum Slide {
     Volume,
     Brightness(isize),
     App(String),
+    /// The one inside Spotifast.
+    Spotifast,
     Seek,
     Tint,
     IconSize,
@@ -174,6 +177,12 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
+    Lyrics(bool),
+    Sync(i64),
+    ReloadLyrics,
+    NextLyricVersion,
+    ToggleReading,
+    ToggleLargeLyrics,
     Timer(i64),
     Focus,
     TimerPause,
@@ -213,6 +222,8 @@ pub enum Act {
     Mixer,
     Mute,
     MuteApp(String, bool),
+    /// Silence Spotifast by its own volume, or go back to what it was.
+    MuteSpotifast,
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -371,10 +382,15 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    pub lyrics: crate::lyrics::Lyrics,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
+    /// The volume Spotifast keeps for itself.
+    pub spotifast: Option<f32>,
+    /// What it was before it was silenced here.
+    pub spotifast_before: f32,
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
@@ -461,10 +477,13 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            lyrics: Default::default(),
             players: vec![],
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
+            spotifast: None,
+            spotifast_before: 0.5,
             mixer: false,
             net: Default::default(),
             battery: None,
@@ -557,6 +576,22 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    /// What the player on show sounds like in the mixer of Windows.
+    pub fn player_session(&self) -> Option<&os::audio::Session> {
+        let app = self.track.as_ref()?.app.to_lowercase();
+        own_session(&app, &self.sound.sessions)
+    }
+    /// Its own volume, while Spotifast is the player on show.
+    pub fn spotifast_volume(&self) -> Option<f32> {
+        self.track.as_ref().filter(|t| t.app.eq_ignore_ascii_case(os::spotifast::FILE)).and(self.spotifast)
+    }
+    /// Where Spotifast runs from, while it is the player on show.
+    pub fn spotifast_path(&self) -> Option<String> {
+        self.track.as_ref().filter(|t| t.app.eq_ignore_ascii_case(os::spotifast::FILE))?;
+        let its = |p: &&str| p.rsplit_once('\\').is_some_and(|(_, f)| f.eq_ignore_ascii_case(os::spotifast::FILE));
+        let sounds = self.sound.sessions.iter().map(|s| s.exe.as_str());
+        sounds.chain(self.wins.iter().map(|w| w.exe.as_str())).find(its).map(str::to_owned)
+    }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
             return a.name.clone();
@@ -597,13 +632,13 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.code.as_ref().is_some_and(|c| c.until > now) {
+            Pill::Code
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
-        } else if self.code.as_ref().is_some_and(|c| c.until > now) {
-            Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
@@ -713,4 +748,32 @@ mod tests {
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
     }
+}
+
+/// The session of a player, by the name it has in the media controls (in lower case): its file, or an id with the
+/// name of the program in it.
+fn own_session<'a>(app: &str, sessions: &'a [os::audio::Session]) -> Option<&'a os::audio::Session> {
+    let file = |s: &os::audio::Session| s.exe.rsplit('\\').next().unwrap_or("").to_lowercase();
+    if app.is_empty() {
+        return None;
+    }
+    if let Some(s) = sessions.iter().find(|s| file(s) == app || s.exe.to_lowercase() == app) {
+        return Some(s);
+    }
+    if app.ends_with(".exe") {
+        return None;
+    }
+    let stem = |s: &os::audio::Session| file(s).trim_end_matches(".exe").to_string();
+    sessions.iter().filter(|s| stem(s).len() > 2 && app.contains(&stem(s))).max_by_key(|s| stem(s).len())
+}
+#[test]
+fn a_player_only_gets_its_own_volume() {
+    let s = |exe: &str| os::audio::Session { exe: exe.into(), volume: 0.5, muted: false, playing: true };
+    let all = [s(r"C:\Games\game.exe"), s(r"C:\Apps\Spotify.exe"), s(r"C:\Apps\spotifast.exe"), s("")];
+    let find = |app: &str| own_session(app, &all).map(|s| s.exe.as_str());
+    assert_eq!(find("spotifast.exe"), Some(r"C:\Apps\spotifast.exe"));
+    assert_eq!(find("spotifyab.spotifymusic_zpdnekdrzrea0!spotify"), Some(r"C:\Apps\Spotify.exe"));
+    assert_eq!(find("other.exe"), None);
+    assert_eq!(find("308046b0af4a39cb"), None);
+    assert_eq!(find(""), None);
 }

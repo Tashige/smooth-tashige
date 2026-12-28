@@ -105,13 +105,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let s = calc::show(x);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
-    let words: Vec<&str> = q.split_whitespace().collect();
+
     if let Some(s) = quickadd::timer(q) {
         v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
-    if let Some((name, url)) = search::shortcut(q) {
-        v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
-    }
+
     for a in &st.apps {
         if let Some(s) = search::score(q, &a.name) {
             // Something already open or pinned is more likely to be meant.
@@ -155,11 +153,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             }
         }
     }
-    if let Some(u) = search::as_url(q) {
-        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
-    }
-    let e = st.cfg.search.engine;
-    v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+
     sort(&mut v);
     v
 }
@@ -169,7 +163,7 @@ pub fn sort(v: &mut [Hit]) {
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
+    if !query.trim().is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
         sort(&mut v);
     }
@@ -194,10 +188,10 @@ mod tests {
         assert_eq!(first("timer 10"), "Timer 10m");
         assert_eq!(first("таймер 10"), "Timer 10m");
         assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");
-        assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
-        assert_eq!(first("rust-lang.org"), "rust-lang.org");
+        assert!(!results(&st, "yt lofi beats").iter().any(|h| matches!(&h.act, Act::Url(u) if u.starts_with("http"))));
+        assert!(!results(&st, "rust-lang.org").iter().any(|h| matches!(&h.act, Act::Url(u) if u.starts_with("http"))));
         assert_eq!(first("shut"), "Shut down");
-        assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
+        assert!(!results(&st, "how tall is the eiffel tower").iter().any(|h| matches!(&h.act, Act::Url(u) if u.starts_with("http"))));
         assert!(results(&st, "  ").is_empty());
     }
     #[test]
@@ -246,8 +240,8 @@ mod tests {
         assert!(missing.is_empty(), "{missing:?}");
     }
     #[test]
-    fn the_web_is_always_an_option() {
-        assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    fn offline_search_never_offers_web() {
+        assert!(!results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

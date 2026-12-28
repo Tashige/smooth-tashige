@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.0
+
+Primera versión de Tashige, basada en Smooth 0.6.0 de fursonek.
+
+### Nuevo
+
+- Smooth se actualiza desde el GitHub de Tashige. Te avisa y tú decides si instalar.
+- Letra sincronizada de Spotify y Spotifast.
+- Opción para ver los mensajes de WhatsApp con el nombre de quien escribe.
+- Barra de volumen en la tarjeta de música, conectada a Spotifast.
+- La música se puede mover en pantalla completa y deja pasar los clics. Mantén Ctrl para agarrarla.
+
+### Mejor
+
+- La tarjeta de música toma el color de la portada.
+- Las apps siguen en la barra al abrir el menú con la tecla Windows.
+- La batería del control solo aparece si está conectado.
+
 ## 0.6.0
 
 ### New

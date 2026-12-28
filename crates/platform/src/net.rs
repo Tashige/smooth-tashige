@@ -46,6 +46,7 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    pub levels: Vec<(String, String)>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -352,7 +353,22 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
-        let mut cmd = Cmd::Refresh;
+        let mut cmd = Cmd::Devices;
+        let poll = own.clone();
+        crate::util::thread("battery timer", move || {
+            let (mut pads, mut sent) = (crate::accessories::pads(), Instant::now());
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                // A controller that comes or goes does not wait for the next minute.
+                let now = crate::accessories::pads();
+                if now != pads || sent.elapsed() >= Duration::from_secs(60) {
+                    (pads, sent) = (now, Instant::now());
+                    if poll.send(Cmd::Devices).is_err() { break; }
+                }
+            }
+        });
+        let mut checked: Option<Instant> = None;
+        let mut pads = [false; 4];
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             let devices = matches!(cmd, Cmd::Devices);
@@ -412,6 +428,12 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             }
             net.scanning = pending.is_some();
             if devices {
+                let now = crate::accessories::pads();
+                if now != pads || checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(30)) {
+                    pads = now;
+                    net.levels = crate::accessories::levels(now);
+                    checked = Some(Instant::now());
+                }
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
             }
             if last.as_ref() != Some(&net) {

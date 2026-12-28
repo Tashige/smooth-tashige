@@ -179,6 +179,10 @@ impl Motion {
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)
     }
+    /// A long way across the screen, without a swing at the end.
+    pub fn glide(&self) -> Option<Spring> {
+        self.spring(11.0, 1.0)
+    }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
