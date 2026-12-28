@@ -96,6 +96,11 @@ pub fn weather(json: &str) -> Option<Weather> {
     })
 }
 
+/// The public page of a GitHub user. `None` if nobody can be called that.
+pub fn profile(user: &str) -> Option<String> {
+    let ok = (1..=39).contains(&user.len()) && !user.starts_with('-') && user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    ok.then(|| format!("https://github.com/{user}"))
+}
 /// The public contributions calendar of a GitHub profile: `(date, level 0-4, count)`, oldest first.
 pub fn contributions(html: &str) -> Vec<(Date, u8, u32)> {
     let attr = |tag: &str, k: &str| -> Option<String> {
@@ -139,6 +144,13 @@ pub fn vdf<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_user_name_becomes_a_profile() {
+        assert_eq!(profile("Ada-1").as_deref(), Some("https://github.com/Ada-1"));
+        for bad in ["", "-a", "a/b", "a b", "a?x", "..", "a@b", "\u{f1}", &"a".repeat(40)] {
+            assert_eq!(profile(bad), None, "{bad}");
+        }
+    }
     #[test]
     fn picks_a_london() {
         let t = towns(

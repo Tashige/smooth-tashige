@@ -400,7 +400,8 @@ impl App {
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
             Act::Url(u) => {
-                let ours = u.starts_with(&format!("https://github.com/{}/releases/", smooth_core::release::REPO));
+                let ours = u.starts_with(&format!("https://github.com/{}/releases/", smooth_core::release::REPO))
+                    || smooth_core::feeds::profile(&self.st.cfg.feeds.github).is_some_and(|p| p == u);
                 if !ours && u.to_ascii_lowercase().starts_with("http") || u.starts_with(r"\\") {self.say("Offline mode", "External link blocked"); return;}
                 self.expect();
                 self.close(false);

@@ -378,9 +378,20 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
 }
 pub fn github(link: &Link, user: &str) {
     let file = format!("github-{user}.html");
+    // Only what anybody can see on the profile, so there is nothing to sign in to.
+    let page = feeds::profile(user).map(|p| format!("https://github.com/users/{}/contributions", p.rsplit('/').next().unwrap_or_default()));
     let link = link.clone();
     thread("github", move || {
-        link.send(Msg::Github(feeds::contributions(&snapshot(&file,".html").unwrap_or_default())));
+        let saved = || feeds::contributions(&snapshot(&file, ".html").unwrap_or_default());
+        let fresh = page.and_then(|p| os::web::get(&p).ok()).map(|html| (feeds::contributions(&html), html)).filter(|f| !f.0.is_empty());
+        link.send(Msg::Github(match fresh {
+            Some((days, html)) => {
+                // For when there is no network.
+                let _ = smooth_core::store::write_atomic(&data_dir().join(&file), html.as_bytes());
+                days
+            }
+            None => saved(),
+        }));
     });
 }
 /// Where the status line command leaves what Claude Code told it.

@@ -1,4 +1,4 @@
-//! Fetching new versions of the program. Nothing else goes through here.
+//! Fetching new versions of the program, and the public contributions of a GitHub user. Nothing else goes through here.
 use std::ffi::c_void;
 use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;

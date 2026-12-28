@@ -464,7 +464,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.field(tr("Add a calendar"), "Filename in the offline folder", Field::Calendar, "calendar.ics");
             l.section(tr("Accounts"));
-            l.field("GitHub", "Saved github-USERNAME.html", Field::Github, tr("User name"));
+            l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
@@ -473,7 +473,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Track app usage", "Save screen time locally. Turning off keeps existing records.", cfg.feeds.screen_time, |c| c.feeds.screen_time ^= true);
             l.toggle(tr("Remember what I copy"), "Copied secrets may be saved. Keep off for privacy.", cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note("Better Lyrics receives title, artist, album and duration. LRCLIB fallback uses title and artist. Disable in Home panel. GitHub is asked for new versions. Disable in About.");
+            l.note("Better Lyrics receives title, artist, album and duration. LRCLIB fallback uses title and artist. Disable in Home panel. GitHub is asked for new versions (disable in About) and for the public contributions of the user name you enter in Feeds.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

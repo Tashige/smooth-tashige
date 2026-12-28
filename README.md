@@ -26,7 +26,7 @@ Smooth le pregunta a GitHub unas veces al día si hay una versión nueva y te av
 
 ## Qué sale a internet
 
-- **GitHub:** la pregunta por versiones nuevas y su descarga.
+- **GitHub:** la pregunta por versiones nuevas y su descarga. Si pones tu usuario de GitHub en los ajustes, también tu actividad pública, una vez por hora y sin iniciar sesión.
 - **Better Lyrics y LRCLIB:** título, artista, álbum y duración de la canción, para buscar la letra. Se apaga en **Settings > Home panel**.
 
 ## Compilar

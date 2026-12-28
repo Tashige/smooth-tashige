@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.2
+
+### Nuevo
+
+- Cuadro de GitHub opcional: viene apagado. Si lo enciendes y pones tu usuario, muestra tu actividad pública y se actualiza cada hora. No pide contraseña.
+
 ## 0.7.1
 
 ### Arreglado
