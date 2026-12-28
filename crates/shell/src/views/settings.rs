@@ -266,8 +266,7 @@ fn rows(l: &mut List, p: Page) {
                 });
             }
             l.toggle("Pin music above apps", "Show playing music in fullscreen. Alerts appear unless Do not disturb is on.", cfg.bar.pin_music, |c| {
-                c.bar.pin_music ^= true;
-                if c.bar.pin_music {c.bar.above_fullscreen=false;}
+                c.bar.toggle_music_pin();
             });
             if cfg.bar.pin_music {
                 let mut monitors = Vec::new();
@@ -320,6 +319,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "Playback, lyrics and speaker spectrum", cfg.home.media, |c| c.home.media ^= true);
+            l.toggle("Solo música en la isla", "Oculta navegadores, juegos y otras apps de video.", cfg.home.music_only_island, |c| c.home.music_only_island ^= true);
             l.toggle("Music at bottom", "Keep playback controls near the bar", cfg.home.music_bottom, |c| c.home.music_bottom ^= true);
             l.toggle("Automatic lyrics", "Better Lyrics · Title, artist, album, duration", cfg.home.auto_lyrics, |c| c.home.auto_lyrics ^= true);
             l.button("Local lyrics", "Artist - Title.lrc", "Open folder", Act::Url(crate::lyrics::folder().to_string_lossy().into_owned()));

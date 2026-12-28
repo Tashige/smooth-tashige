@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.11
+
+### Nuevo
+
+- Fija o suelta la música sobre otras aplicaciones desde el panel de letras.
+- Activa «Solo música en la isla» en Ajustes para ocultar sesiones de navegadores, juegos y otras apps de video.
+
+### Correcciones
+
+- Se reducen las aperturas dobles de Inicio al pulsar Windows en juegos y a pantalla completa.
+- Menos trabajo al procesar notificaciones y sesiones multimedia.
+
 ## 0.7.10
 
 ### Nuevo

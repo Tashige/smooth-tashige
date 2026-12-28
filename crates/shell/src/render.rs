@@ -95,6 +95,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "lyrics" | "island" => {
             st.lyrics.expanded=true;
+            st.cfg.bar.pin_music=std::env::args().any(|s|s=="pinned");
             st.cfg.home.large_lyrics=std::env::args().any(|s|s=="large");
             st.lyrics.lines=crate::lyrics::parse("[01:08.00]Clouds above the river\n[01:14.00]Streetlights fading into blue\n[01:18.00]One last train across the water\n[01:21.00]We chase the northern lights\n[01:26.00]Through the stillness of the night\n[01:30.00]And the morning comes in slowly\n[01:36.00]Over rooftops turning gold");
             if std::env::args().any(|s|s=="readings"){

@@ -627,18 +627,27 @@ fn lyric_panel(ui:&mut Ui,mut a:Rect){
     let tint=music_color(st);
     a.cut_top(10.);
     let mut top=a.cut_top(32.);
-    ui.button(top.cut_left(63.),None,if st.cfg.home.reading_enabled {"ABC ✓"}else{"ABC"},Kind::Normal,Act::ToggleReading).detail="Pronunciación · Mandarín, coreano y japonés".into();
+    ui.button(top.cut_left(58.),None,if st.cfg.home.reading_enabled {"ABC ✓"}else{"ABC"},Kind::Normal,Act::ToggleReading).detail="Pronunciación · Mandarín, coreano y japonés".into();
     top.cut_left(5.);
-    ui.button(top.cut_left(57.),None,if st.cfg.home.large_lyrics {"A+ ✓"}else{"A+"},Kind::Normal,Act::ToggleLargeLyrics).detail="Letras grandes · Pasa el cursor por la barra para ver el título y artista".into();
+    ui.button(top.cut_left(52.),None,if st.cfg.home.large_lyrics {"A+ ✓"}else{"A+"},Kind::Normal,Act::ToggleLargeLyrics).detail="Letras grandes · Pasa el cursor por la barra para ver el título y artista".into();
     top.cut_left(5.);
-    ui.button(top.cut_right(60.),None,"Home",Kind::Normal,Act::Lyrics(false));
-    top.cut_right(6.);
-    ui.button(top.cut_right(66.),None,"Reload",Kind::Normal,Act::ReloadLyrics);
-    top.cut_right(6.);
-    ui.button(top.cut_right(62.),None,"Folder",Kind::Normal,Act::Url(crate::lyrics::folder().to_string_lossy().into_owned()));
+    let pinned = st.cfg.bar.pin_music;
+    let label = if pinned { "Unpin music" } else { "Pin music above apps" };
+    let pin = ui.button(top.cut_left(32.), Some(g::PIN), "", if pinned { Kind::Primary } else { Kind::Normal },
+        Act::Set(std::rc::Rc::new(|cfg| cfg.bar.toggle_music_pin())));
+    pin.label = label.into();
+    pin.tip = Some(label.into());
+    pin.role = Role::Toggle(pinned);
+    top.cut_left(6.);
+    ui.button(top.cut_right(56.),None,"Home",Kind::Normal,Act::Lyrics(false));
+    top.cut_right(4.);
+    ui.button(top.cut_right(60.),None,"Reload",Kind::Normal,Act::ReloadLyrics);
+    top.cut_right(4.);
+    ui.button(top.cut_right(58.),None,"Folder",Kind::Normal,Act::Url(crate::lyrics::folder().to_string_lossy().into_owned()));
+    top.cut_right(4.);
     if !l.others.is_empty(){
         let label=format!("V. {} / {}",l.version+1,l.others.len()+1);
-        ui.button(top.cut_left(80.),None,&label,Kind::Normal,Act::NextLyricVersion).detail="Cambiar sincronización".into();
+        ui.button(top,None,&label,Kind::Normal,Act::NextLyricVersion).detail="Cambiar sincronización".into();
     } else {ui.text(if t.app.to_lowercase().contains("spotifast"){"SPOTIFAST"}else if t.app.to_lowercase().contains("spotify"){"SPOTIFY"}else{"LYRICS"},top,11.5,700,tint);}
     a.cut_top(10.);
     let mut foot=a.cut_bottom(32.);

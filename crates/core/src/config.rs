@@ -237,6 +237,10 @@ impl Bar {
 }
 
 impl Bar {
+    pub fn toggle_music_pin(&mut self) {
+        self.pin_music = !self.pin_music;
+        if self.pin_music { self.above_fullscreen = false; }
+    }
     /// Only pin music on the chosen display, leaving regular bars alone.
     pub fn music_on(&self, display: &str, primary: bool) -> bool {
         self.pin_music && self.music_display.as_deref().map_or(primary, |name| name.eq_ignore_ascii_case(display))
@@ -255,6 +259,7 @@ pub struct Home {
     pub media: bool,
     pub auto_lyrics: bool,
     pub music_bottom: bool,
+    pub music_only_island: bool,
     pub alarm_24h: bool,
     pub reading_enabled: bool,
     pub large_lyrics: bool,
@@ -400,7 +405,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, auto_lyrics: true, music_bottom: true, alarm_24h: false, reading_enabled: true, large_lyrics: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, auto_lyrics: true, music_bottom: true, music_only_island: true, alarm_24h: false, reading_enabled: true, large_lyrics: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -550,6 +555,17 @@ mod tests {
         cfg.alerts.whatsapp_preview = true;
         let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
         assert!(saved.alerts.whatsapp_preview && saved.alerts.in_pill);
+    }
+    #[test]
+    fn lyrics_pin_keeps_the_display_and_does_not_pin_the_bar() {
+        let mut c = Config::parse("[bar]\nabove_fullscreen=true");
+        c.bar.music_display = Some("chosen".into());
+        c.bar.toggle_music_pin();
+        assert!(!c.bar.above_fullscreen && c.bar.music_on("chosen",false));
+        assert!(!c.bar.music_on("other",true));
+        c.bar.toggle_music_pin();
+        assert!(!c.bar.pin_music && !c.bar.above_fullscreen);
+        assert_eq!(c.bar.music_display.as_deref(),Some("chosen"));
     }
     #[test]
     fn pinned_music_only_on_selected_display() {

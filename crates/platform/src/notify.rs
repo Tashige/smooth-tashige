@@ -58,7 +58,7 @@ pub fn open_discord(args: String) {
 
 impl Note {
     pub fn whatsapp(&self) -> bool {
-        [&self.app, &self.aumid].iter().any(|s| s.to_ascii_lowercase().contains("whatsapp"))
+        [&self.app, &self.aumid].iter().any(|s| s.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"whatsapp")))
             || self.link.as_deref().is_some_and(|s| s.starts_with("https://web.whatsapp.com/"))
             || self.body.lines().any(|s| s.trim().eq_ignore_ascii_case("web.whatsapp.com"))
     }
@@ -109,8 +109,9 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
 /// from the last time.
 fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
     const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
+    if ids.is_empty() { return Some(Vec::new()); }
     let db = Db::open(&database()?)?;
-    let mut out = vec![];
+    let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
         let mut lines = lines(&xml);
@@ -178,7 +179,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         }
         let mut last: Vec<Note> = vec![];
         // What there was at the last look, words or not.
-        let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
+        let (mut looked, mut late): (HashSet<u32>, u32) = (HashSet::new(), 0);
         let mut seen: Option<HashSet<u32>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
@@ -233,12 +234,12 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
-            looked = if late == 0 {
-                ids
+            looked.clear();
+            if late == 0 {
+                looked.extend(ids);
             } else {
                 looks.again();
-                vec![]
-            };
+            }
             forced = false;
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             // Leave out the ones the user got rid of, so a closed panel stays cleared.

@@ -678,6 +678,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
+        let media = self.track.as_ref().filter(|t| !self.cfg.home.music_only_island || os::media::island_player(&t.app));
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
@@ -691,13 +692,13 @@ impl State {
             Pill::Toast
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if media.is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if media.is_some() {
             Pill::Media
         } else {
             Pill::Idle
@@ -749,6 +750,22 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn music_only_keeps_browsers_out_of_the_pill_even_when_paused() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.track = Some(os::media::Track {
+            app: "brave.exe".into(), title: String::new(), artist: String::new(), album: String::new(), cover: None, playing: true, position: 0.0, duration: 0.0,
+            at: Instant::now(), can_next: false, can_prev: false, can_seek: false, sources: 1,
+        });
+        assert_eq!(st.pill(), Pill::Idle);
+        st.track.as_mut().unwrap().playing = false;
+        assert_eq!(st.pill(), Pill::Idle);
+        st.cfg.home.music_only_island = false;
+        assert_eq!(st.pill(), Pill::Media);
+        st.cfg.home.music_only_island = true;
+        st.track.as_mut().unwrap().app = "spotifast.exe".into();
+        assert_eq!(st.pill(), Pill::Media);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

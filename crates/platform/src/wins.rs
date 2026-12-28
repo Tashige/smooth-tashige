@@ -475,18 +475,28 @@ pub fn shell_overlay(h: isize) -> bool {
 }
 
 const START: &str = "StartMenuExperienceHost";
+fn belongs_to(h: HWND, name: &str) -> bool {
+    let p = pid(h);
+    p != 0 && process_path(p).is_some_and(|path| file_stem(&path).eq_ignore_ascii_case(name))
+}
 /// Check only the Start menu; leave Search and Task View alone.
 pub fn native_start_in_front() -> bool {
     let h = foreground();
-    if h == 0 {
-        return false;
+    h != 0 && (belongs_to(hwnd(h), START) || belongs_to(hwnd(h), "SearchHost") && start_windows().into_iter().any(|w| belongs_to(w, START)))
+}
+
+/// A late Start surface may still cover our panel after it has lost foreground.
+/// Address only Start's visible CoreWindow. Never send Escape to the foreground game.
+pub fn dismiss_native_start() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+    for w in start_windows() {
+        if !belongs_to(w, START) { continue; }
+        unsafe {
+            let key = WPARAM(VK_ESCAPE.0 as usize);
+            let _ = PostMessageW(Some(w), WM_KEYDOWN, key, LPARAM(0x00010001));
+            let _ = PostMessageW(Some(w), WM_KEYUP, key, LPARAM(0xc0010001u32 as i32 as isize));
+        }
     }
-    let is = |h: HWND, name: &str| {
-        let p = pid(h);
-        p != 0 && process_path(p).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case(name))
-    };
-    // The keyboard may belong to the search field of the menu, which is another program.
-    is(hwnd(h), START) || is(hwnd(h), "SearchHost") && start_windows().into_iter().any(|w| is(w, START))
 }
 /// Windows of the kind the Start menu is, as far as they can be seen.
 fn start_windows() -> Vec<HWND> {

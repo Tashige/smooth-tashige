@@ -31,16 +31,38 @@ pub struct Track {
     pub sources: usize,
 }
 pub fn music_player(id: &str) -> bool {
-    let app = id.to_ascii_lowercase();
-    matches!(app.rsplit('\\').next().unwrap_or(""), "spotify.exe" | "spotify" | "spotifast.exe" | "spotifast")
-        || app.starts_with("spotifyab.spotifymusic_")
+    let app = id.rsplit('\\').next().unwrap_or(id);
+    const STORE: &str = "spotifyab.spotifymusic_";
+    ["spotify.exe", "spotify", "spotifast.exe", "spotifast"].iter().any(|s| app.eq_ignore_ascii_case(s))
+        || id.get(..STORE.len()).is_some_and(|s| s.eq_ignore_ascii_case(STORE))
 }
+/// Display only. This list never grants permission to query online lyrics.
+pub fn island_player(id: &str) -> bool {
+    let exe = id.rsplit(['\\', '/']).next().unwrap_or(id);
+    let exe = match exe.rsplit_once('.') {
+        Some((stem, ext)) if ext.eq_ignore_ascii_case("exe") => stem,
+        _ => exe,
+    };
+    ["spotify", "spotifast", "fastpotify", "fastify", "applemusic", "tidal", "deezer",
+     "amazon music", "amazonmusic", "musicbee", "foobar2000", "aimp", "winamp", "cider", "qobuz", "youtube music"]
+        .iter().any(|name| exe.eq_ignore_ascii_case(name))
+        || ["SpotifyAB.SpotifyMusic_", "AppleInc.AppleMusic_", "DeezerSA.DeezerMusic_", "TIDALMusicAS.TIDAL_"]
+            .iter().any(|prefix| id.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix)))
+}
+
 #[test]
 fn allowed_music_ids() {
     assert!(music_player("spotifast.exe"));
     assert!(music_player("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
     assert!(!music_player("SpotifyLauncher.exe"));
     assert!(!music_player("msedge.exe"));
+    for name in [r"C:\Apps\Spotifast.exe","SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify","Fastify.exe","AppleInc.AppleMusic_nzyj5cx40ttqa!App","MusicBee.exe"] {
+        assert!(island_player(name));
+    }
+    for name in ["brave.exe","msedge.exe","SpotifyLauncher.exe","chrome.exe","discord.exe","game.exe",""] {
+        assert!(!island_player(name));
+    }
+    assert!(!music_player("MusicBee.exe"));
 }
 impl Track {
     pub fn now(&self) -> f64 {
@@ -67,6 +89,7 @@ impl PartialEq for Track {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cmd {
+    MusicFirst(bool),
     /// Sessions came or went; look again.
     Sessions,
     /// Something about the current one changed.
@@ -253,6 +276,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             Ok(())
         }));
         let mut watch: Option<Watch> = None;
+        let mut music_first = false;
         let mut picked: Option<String> = None;
         let mut song = (String::new(), String::new(), None,String::new());
         let mut last: Option<Track> = None;
@@ -262,6 +286,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut sequence = 0;
         let mut all: Vec<Session> = vec![];
         loop {
+            if let Cmd::MusicFirst(enabled) = cmd {
+                music_first = enabled;
+                if enabled { picked = None; }
+            }
             if cmd == Cmd::Sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
                 // A stale preview click must never control a replacement session.
@@ -290,8 +318,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| all.iter().find(|s| music_player(&name(s)) && s.GetPlaybackInfo().and_then(|i|i.PlaybackStatus()).ok()==Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)).cloned()).or_else(|| m.GetCurrentSession().ok());
+            if matches!(cmd, Cmd::Sessions | Cmd::Other | Cmd::MusicFirst(_)) || (music_first && cmd == Cmd::Players) || watch.is_none() {
+                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| all.iter().find(|s| (if music_first { island_player(&name(s)) } else { music_player(&name(s)) }) && s.GetPlaybackInfo().and_then(|i|i.PlaybackStatus()).ok()==Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)).cloned()).or_else(|| m.GetCurrentSession().ok());
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());

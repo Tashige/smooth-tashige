@@ -86,12 +86,11 @@ fn said_to_be(before: &str, after: &str) -> bool {
 }
 
 pub fn find(text: &str) -> Option<String> {
+    // Every numeric or mixed code has at least one ASCII digit.
+    if !text.bytes().any(|b| b.is_ascii_digit()) { return None; }
     let low = text.to_lowercase();
-    if !HINTS.iter().any(|h| low.contains(h)) {
-        return None;
-    }
     // Places are counted in characters of the text, but `find` counts bytes of the small letters.
-    let first = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
+    let first = HINTS.iter().filter_map(|h| low.find(h)).min()?;
     let mut end = 0;
     let before = |c: &char| {
         end += c.to_lowercase().map(char::len_utf8).sum::<usize>();

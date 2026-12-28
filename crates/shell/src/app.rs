@@ -104,9 +104,9 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 /// The Start menu of Windows can be late, more so on a slow computer. When to look for it after Win was pressed, each after the one before.
-pub const START_CHECKS: [u64; 4] = [150, 200, 400, 700];
+pub const START_CHECKS: [u64; 8] = [35, 65, 100, 180, 300, 500, 750, 900];
 /// A Start menu that comes this long after Win belongs to that press.
-const START_LATE: Duration = Duration::from_millis(1800);
+const START_LATE: Duration = Duration::from_millis(3000);
 const LOOK: u64 = 120_000;
 
 /// What must be written to disk.
@@ -294,6 +294,7 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
         };
+        let _ = to.media.send(media::Cmd::MusicFirst(st.cfg.home.music_only_island));
         let mut a = App {
             gfx,
             st,
@@ -600,10 +601,10 @@ impl App {
             self.at(Tick::Pill, t);
         }
         let dance = self.visible && (!self.game || self.st.cfg.bar.pin_music) && playing && !self.motion.reduced && (self.screens.iter().any(|s| s.has_wave()) || home && self.st.cfg.home.media);
-        let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
-        if player != self.listening {
-            self.listening = player.clone();
-            if let Some(app) = player {
+        let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.as_str());
+        if player != self.listening.as_deref() {
+            self.listening = player.map(str::to_owned);
+            if let Some(app) = self.listening.clone() {
                 audio::listen(app, self.link.post(Msg::Levels));
             } else {
                 audio::stop_listening();
@@ -619,6 +620,7 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::StartCheck => {
+                if self.start_asked.is_none_or(|(at, _)| at.elapsed() >= START_LATE) { return; }
                 self.instead_of_start();
                 self.start_checks += 1;
                 if let Some(ms) = START_CHECKS.get(self.start_checks) {
@@ -1469,14 +1471,17 @@ impl App {
 
     /// The Start menu of Windows is there although ours has its key: put ours in its place, or just close it if ours was to close.
     fn instead_of_start(&mut self) {
-        if !self.st.cfg.general.win_key || self.run.trial || self.shown.menu.is_some() || !wins::native_start_in_front() {
+        if !self.st.cfg.general.win_key || self.run.trial || self.shown.menu.is_some() {
             return;
         }
         let asked = self.start_asked.filter(|a| a.0.elapsed() < START_LATE).map(|a| a.1);
-        // In a game it was left to Windows on purpose, unless we have just been asked.
-        if self.game && asked.is_none() {
-            return;
+        if self.game && asked.is_none() { return; }
+        let in_front = wins::native_start_in_front();
+        if asked.is_some() {
+            wins::dismiss_native_start();
         }
+        // If only a stale surface remains, leave focus and the current panel alone.
+        if !in_front { return; }
         // Never a tug of war: if it keeps coming back, it stays.
         let now = Instant::now();
         self.start_fights.retain(|t| now - *t < Duration::from_secs(3));
@@ -1487,7 +1492,15 @@ impl App {
         let last = self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd);
         if asked.unwrap_or(true) {
             let before = Some(self.before).filter(|b| *b != 0).or(last).unwrap_or(0);
-            self.open(What::Start, Some(self.here()), None);
+            // Already displayed: keep its monitor, search text and selection.
+            if let Some(panel) = self.shown.panel.as_ref().filter(|p| p.what == What::Start && !self.soft) {
+                if let Some(screen) = self.screen(panel.monitor) {
+                    screen.vanish(false);
+                    win::focus(screen.input);
+                }
+            } else {
+                self.open(What::Start, Some(self.here()), None);
+            }
             self.before = before;
         } else if let Some(w) = last {
             wins::activate(w);
@@ -2102,6 +2115,10 @@ impl App {
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                if new.is_empty() {
+                    self.dirty |= topic::NOTES;
+                    return;
+                }
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
@@ -2130,7 +2147,7 @@ impl App {
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes && !n.whatsapp() {
-            if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
+            if let Some(d) = smooth_core::codes::find(&self.said.0) {
                 let from = n.app.clone();
                 // Offer the code transiently. Never add it automatically to Stash.
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
@@ -2438,6 +2455,10 @@ impl App {
             self.take_over();
             self.look_around();
         }
+        if was.home.music_only_island != now.home.music_only_island {
+            let _ = self.to.media.send(media::Cmd::MusicFirst(now.home.music_only_island));
+            self.aside();
+        }
         if was.bar.music_display != now.bar.music_display {
             self.aside();
         }
@@ -2586,6 +2607,13 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_retries_cover_late_start_but_never_outlive_a_tap() {
+        let end = Duration::from_millis(START_CHECKS.iter().sum());
+        assert!(START_CHECKS[0] < 50);
+        assert!(end > Duration::from_secs(2) && end < START_LATE);
+    }
 
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
