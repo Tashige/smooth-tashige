@@ -317,6 +317,10 @@ thread_local! {
 }
 
 const OURS: usize = 0x534d_4f4f;
+/// To the thread of the hook: Windows has seen Win go down by now, so slip the key in.
+const MASK: u32 = WM_APP + 1;
+/// Windows takes a hook away without a word when it was slow to answer once. So it is put in place again now and then.
+const RENEW: u32 = 15_000;
 
 /// False if Windows did not take it.
 fn mask_key() -> bool {
@@ -386,6 +390,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if v.mask {
                     mask_key();
                 }
+                // Not only when it is let go: on a busy computer that may come too late to keep the Start menu closed.
+                if down && !v.swallow && (on.win || on.win_only) && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) {
+                    let _ = PostThreadMessageW(GetCurrentThreadId(), MASK, WPARAM(0), LPARAM(0));
+                }
                 if v.swallow {
                     return LRESULT(1);
                 }
@@ -404,11 +412,28 @@ pub fn start(post: Post<Key>) {
     crate::util::thread("keys", move || unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
-        let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
+        let mut h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
+        let timer = SetTimer(None, 0, RENEW, None);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            match m.message {
+                MASK => {
+                    mask_key();
+                }
+                // Never in the middle of a shortcut.
+                WM_TIMER if STATE.with_borrow(|s| !s.0.win && !s.0.alt) => {
+                    if let Ok(new) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) {
+                        if let Ok(old) = std::mem::replace(&mut h, Ok(new)) {
+                            let _ = UnhookWindowsHookEx(old);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let _ = KillTimer(None, timer);
         if let Ok(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }

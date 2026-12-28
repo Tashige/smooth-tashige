@@ -100,6 +100,10 @@ const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
+/// The Start menu of Windows can be late, more so on a slow computer. When to look for it after Win was pressed, each after the one before.
+pub const START_CHECKS: [u64; 4] = [150, 200, 400, 700];
+/// A Start menu that comes this long after Win belongs to that press.
+const START_LATE: Duration = Duration::from_millis(1800);
 const LOOK: u64 = 6 * 60 * 60_000;
 
 /// What must be written to disk.
@@ -198,6 +202,11 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
+    /// When Win was pressed last, and whether our Start was to be open after it.
+    pub start_asked: Option<(Instant, bool)>,
+    pub start_checks: usize,
+    /// When the Start menu of Windows was replaced lately.
+    start_fights: Vec<Instant>,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -311,6 +320,9 @@ impl App {
             focus_name: String::new(),
             soft: false,
             before: 0,
+            start_asked: None,
+            start_checks: 0,
+            start_fights: vec![],
             passing: None,
             active: false,
             tray_menu: None,
@@ -587,13 +599,10 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::StartCheck => {
-                // A delayed Windows Start activation can close Smooth after Win-up.
-                // Retry once, only when Start itself actually took the foreground.
-                if self.st.cfg.general.win_key && !self.run.trial && self.shown.menu.is_none()
-                    && matches!(self.panel(), None | Some(What::Start)) && wins::native_start_in_front() {
-                    let prior = self.before;
-                    self.open(What::Start,Some(self.here()),None);
-                    self.before = prior;
+                self.instead_of_start();
+                self.start_checks += 1;
+                if let Some(ms) = START_CHECKS.get(self.start_checks) {
+                    self.after(Tick::StartCheck, *ms);
                 }
             }
             Tick::Reach => self.reach(),
@@ -661,6 +670,10 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                if self.st.cfg.general.replace_taskbar && !self.run.trial {
+                    // Explorer can show it without anybody hearing of it.
+                    taskbar::cover();
+                }
                 for s in &mut self.screens {
                     s.check_strip(&self.st);
                 }
@@ -1072,6 +1085,8 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                // Also when nobody heard Win: a program that runs as administrator keeps its keys to itself.
+                self.instead_of_start();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -1386,6 +1401,39 @@ impl App {
         self.look_around();
     }
 
+    /// The Start menu of Windows is there although ours has its key: put ours in its place, or just close it if ours was to close.
+    fn instead_of_start(&mut self) {
+        if !self.st.cfg.general.win_key || self.run.trial || self.shown.menu.is_some() || !wins::native_start_in_front() {
+            return;
+        }
+        let asked = self.start_asked.filter(|a| a.0.elapsed() < START_LATE).map(|a| a.1);
+        // In a game it was left to Windows on purpose, unless we have just been asked.
+        if self.game && asked.is_none() {
+            return;
+        }
+        // Never a tug of war: if it keeps coming back, it stays.
+        let now = Instant::now();
+        self.start_fights.retain(|t| now - *t < Duration::from_secs(3));
+        if self.start_fights.len() >= 6 {
+            return;
+        }
+        self.start_fights.push(now);
+        let last = self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd);
+        if asked.unwrap_or(true) {
+            let before = Some(self.before).filter(|b| *b != 0).or(last).unwrap_or(0);
+            self.open(What::Start, Some(self.here()), None);
+            self.before = before;
+        } else if let Some(w) = last {
+            wins::activate(w);
+        } else if let Some(s) = self.screens.first() {
+            win::focus(s.input);
+        }
+        if self.st.cfg.general.replace_taskbar {
+            // It brings its taskbar along.
+            taskbar::cover();
+            self.after(Tick::Cover, 300);
+        }
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.

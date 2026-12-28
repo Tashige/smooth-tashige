@@ -1,6 +1,6 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
-use crate::app::{App, Tick};
+use crate::app::{START_CHECKS, App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -1078,8 +1078,10 @@ impl App {
             Key::Win => {
                 self.cancel(Tick::StartCheck);
                 toggle(self, What::Start, true);
-                if self.panel()==Some(&What::Start) && self.st.cfg.general.win_key {
-                    self.after(Tick::StartCheck,180);
+                self.start_asked = Some((Instant::now(), self.panel() == Some(&What::Start)));
+                if self.st.cfg.general.win_key {
+                    self.start_checks = 0;
+                    self.after(Tick::StartCheck, START_CHECKS[0]);
                 }
             }
             Key::Search => toggle(self, What::Start, false),

@@ -474,15 +474,32 @@ pub fn shell_overlay(h: isize) -> bool {
     }
 }
 
-/// Check only the foreground Start menu; leave Search and Task View alone.
+const START: &str = "StartMenuExperienceHost";
+/// Check only the Start menu; leave Search and Task View alone.
 pub fn native_start_in_front() -> bool {
     let h = foreground();
-    if h == 0 { return false; }
-    unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd(h), Some(&mut pid));
-        pid != 0 && process_path(pid).is_some_and(|p|file_stem(&p).eq_ignore_ascii_case("StartMenuExperienceHost"))
+    if h == 0 {
+        return false;
     }
+    let is = |h: HWND, name: &str| {
+        let p = pid(h);
+        p != 0 && process_path(p).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case(name))
+    };
+    // The keyboard may belong to the search field of the menu, which is another program.
+    is(hwnd(h), START) || is(hwnd(h), "SearchHost") && start_windows().into_iter().any(|w| is(w, START))
+}
+/// Windows of the kind the Start menu is, as far as they can be seen.
+fn start_windows() -> Vec<HWND> {
+    let (mut out, mut after) = (vec![], None);
+    while let Ok(h) = unsafe { FindWindowExW(None, after, w!("Windows.UI.Core.CoreWindow"), None) } {
+        let mut cloaked = 0u32;
+        let known = unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4) }.is_ok();
+        if known && cloaked == 0 && unsafe { IsWindowVisible(h) }.as_bool() {
+            out.push(h);
+        }
+        after = Some(h);
+    }
+    out
 }
 
 /// Windows itself says a full-screen game is running.

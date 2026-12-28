@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.1
+
+### Arreglado
+
+- El menú Inicio de Windows ya no debería abrirse junto con el de Smooth, tampoco en computadoras lentas.
+- Si la barra de Windows aparece detrás de Smooth, se vuelve a esconder sola.
+- La tecla Windows sigue funcionando aunque Windows desconecte a Smooth del teclado.
+
 ## 0.7.0
 
 Primera versión de Tashige, basada en Smooth 0.6.0 de fursonek.
