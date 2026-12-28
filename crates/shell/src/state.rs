@@ -415,6 +415,7 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
+    pub weather_status: String,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -503,6 +504,7 @@ impl State {
             volume_until: None,
             tray: vec![],
             weather: None,
+            weather_status: String::new(),
             towns: vec![],
             events: vec![],
             own: vec![],
@@ -577,6 +579,9 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     /// What the player on show sounds like in the mixer of Windows.
+    pub fn spotify_player(&self)->bool {
+        self.track.as_ref().is_some_and(|t|os::audio::is_spotify(&t.app))
+    }
     pub fn player_session(&self) -> Option<&os::audio::Session> {
         let app = self.track.as_ref()?.app.to_lowercase();
         own_session(&app, &self.sound.sessions)
@@ -756,6 +761,9 @@ fn own_session<'a>(app: &str, sessions: &'a [os::audio::Session]) -> Option<&'a 
     let file = |s: &os::audio::Session| s.exe.rsplit('\\').next().unwrap_or("").to_lowercase();
     if app.is_empty() {
         return None;
+    }
+    if os::audio::is_spotify(app) {
+        return sessions.iter().filter(|s|os::audio::is_spotify(&s.exe)).max_by_key(|s|s.playing);
     }
     if let Some(s) = sessions.iter().find(|s| file(s) == app || s.exe.to_lowercase() == app) {
         return Some(s);

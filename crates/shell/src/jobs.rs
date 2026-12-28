@@ -54,8 +54,8 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
-    Weather(Option<Weather>),
-    Towns(Vec<Town>),
+    Weather(Town, Result<(String, Weather), &'static str>),
+    Towns(String, Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
@@ -348,21 +348,62 @@ fn local_names() {
         assert!(!valid_name(s,".ics"));
     }
 }
-pub fn weather(link: &Link, _: &Town) {
-    let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(snapshot("weather.json",".json").and_then(|j| feeds::weather(&j)))));
+pub fn windows_town() -> Town {
+    Town {name:"Mi zona".into(),region:"Ubicación de Windows".into(),lat:0.0,lon:0.0}
 }
-pub fn towns(link: &Link, name: &str) {
-    let link = link.clone();
-    let name = name.trim().to_owned();
-    thread("towns", move || {
-        let mut towns = Vec::new();
-        if !name.is_empty() && snapshot("weather.json",".json").and_then(|j| feeds::weather(&j)).is_some() {
-            towns.push(Town {name: format!("{name} (saved)"), region:"Local weather.json".into(),lat:0.,lon:0.});
+fn local_area() -> Option<(String, f64, f64)> {
+    use windows::{Devices::Geolocation::Geolocator, Foundation::TimeSpan};
+    let g=Geolocator::new().ok()?;
+    let pos=g.GetGeopositionAsyncWithAgeAndTimeout(TimeSpan{Duration:6_000_000_000}, TimeSpan{Duration:150_000_000}).ok()?.join().ok()?;
+    let c=pos.Coordinate().ok()?;
+    let label=pos.CivicAddress().and_then(|a|a.City()).ok().map(|s|s.to_string()).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Mi zona".into());
+    Some((label,c.Latitude().ok()?,c.Longitude().ok()?))
+}
+fn forecast_url(lat:f64,lon:f64) -> Option<String> {
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon){return None}
+    Some(format!("https://api.open-meteo.com/v1/forecast?latitude={lat:.1}&longitude={lon:.1}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7"))
+}
+fn town_url(name:&str)->String {
+    let mut q=String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b){q.push(b as char)}
+        else {q.push_str(&format!("%{b:02X}"))}
+    }
+    format!("https://geocoding-api.open-meteo.com/v1/search?name={q}&count=6&language=es")
+}
+fn forecast(t:&Town) -> Result<(String,Weather), &'static str> {
+    let err="Sin pronóstico. Se reintentará automáticamente.";
+    if t.region=="Local weather.json" {
+        return snapshot("weather.json",".json").and_then(|j|feeds::weather(&j)).map(|w|(t.name.clone(),w)).ok_or(err)
+    }
+    let (label,lat,lon)=if *t==windows_town(){local_area().ok_or("Windows no dio una ubicación. Elige tu ciudad abajo.")?}
+        else {(t.name.clone(),t.lat,t.lon)};
+    let data=os::web::get(&forecast_url(lat,lon).ok_or(err)?).map_err(|_|err)?;
+    let w=feeds::weather(&data).filter(|w|!w.days.is_empty()).ok_or(err)?;
+    Ok((label,w))
+}
+pub fn weather(link:&Link, town:&Town) {
+    let (link,t)=(link.clone(),town.clone());
+    thread("weather",move || {let result=forecast(&t);link.send(Msg::Weather(t,result))});
+}
+pub fn towns(link:&Link,name:&str) {
+    let link=link.clone();
+    let name=name.trim().to_owned();
+    thread("towns",move || {
+        let mut v=os::web::get(&town_url(&name)).ok().map(|s|feeds::towns(&s)).unwrap_or_default();
+        if v.is_empty() && snapshot("weather.json",".json").and_then(|j|feeds::weather(&j)).is_some() {
+            v.push(Town{name:format!("{name} (saved)"),region:"Local weather.json".into(),lat:0.,lon:0.});
         }
-        link.send(Msg::Towns(towns));
+        link.send(Msg::Towns(name,v));
     });
 }
+#[test]
+fn weather_requests_are_bounded(){
+    assert!(forecast_url(12.34567,-98.7654).unwrap().contains("latitude=12.3&longitude=-98.8&"));
+    assert!(forecast_url(f64::NAN,0.).is_none());
+    assert!(town_url("San José&").contains("San%20Jos%C3%A9%26&"));
+}
+
 pub fn calendars(link: &Link, urls: Vec<String>) {
     let link = link.clone();
     thread("calendars", move || {
@@ -545,4 +586,20 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[test]
+#[ignore = "Checks Windows location and HTTPS only when explicitly requested"]
+fn live_weather_check() {
+    unsafe { let _=windows::Win32::System::Com::CoInitializeEx(None,windows::Win32::System::Com::COINIT_MULTITHREADED); }
+    let cities=feeds::towns(&os::web::get(&town_url("Madrid")).unwrap());
+    let (_,w)=forecast(&cities[0]).unwrap();
+    assert!(w.days.len()>=5 && w.hours.len()>=13);
+    println!("Manual search and forecast OK");
+    let (name,w)=match forecast(&windows_town()) {
+        Ok(pair)=>pair,
+        Err(e) if e.starts_with("Windows")=>{println!("Location unavailable. Manual fallback verified.");return;}
+        Err(e)=>panic!("{e}"),
+    };
+    println!("Windows forecast OK. City provided={} days={}",name!="Mi zona",w.days.len());
 }

@@ -196,7 +196,7 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(w) = &st.weather else { return };
-    let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
+    let town = if st.weather_status.is_empty() {st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str())} else { &st.weather_status };
     let mut h = a.cut_top(64.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);

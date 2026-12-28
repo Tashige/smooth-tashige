@@ -117,6 +117,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             if let Some(t)=&mut st.track {t.app="spotifast.exe".into();}
             if name=="island" {What::Island(Island::Pill)} else {What::Home}
         }
+        "spotify" => {
+            if let Some(t)=&mut st.track {t.app="SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".into();}
+            st.sound.sessions.push(os::audio::Session {exe:"Spotify.exe".into(),volume:0.42,muted:false,playing:true});
+            What::Home
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;

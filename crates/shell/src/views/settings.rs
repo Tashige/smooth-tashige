@@ -331,6 +331,10 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle("Avisos solo en la isla", "Oculta banners de apps mientras Smooth está abierto", cfg.alerts.island_only && cfg.alerts.in_pill, |c| {
+                c.alerts.island_only=!(c.alerts.island_only && c.alerts.in_pill);
+                if c.alerts.island_only {c.alerts.in_pill=true;}
+            });
             l.toggle("Mostrar mensajes de WhatsApp", "Vista previa en la isla y el panel para avisos nuevos", cfg.alerts.whatsapp_preview, |c| c.alerts.whatsapp_preview ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
@@ -440,15 +444,18 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Feeds => {
             l.button("Saved files", "Offline snapshots", "Open folder", Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
-            l.section("Saved weather");
-            match &cfg.weather.town {
-                Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
-                None => {
-                    l.field(tr("Town"), "Label your saved weather.json forecast", Field::Town, "Saved town name");
-                    for t in st.towns.iter().take(6) {
-                        l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
-                    }
-                }
+            l.section("Clima · Open-Meteo");
+            let auto=crate::jobs::windows_town();
+            if let Some(t)=&cfg.weather.town {
+                let sub=if st.weather.is_none() && !st.weather_status.is_empty(){&st.weather_status}else{&t.region};
+                l.button(&t.name, sub, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None)));
+            }
+            if cfg.weather.town.as_ref()!=Some(&auto) {
+                l.button("Ubicación de Windows","Envía la zona aproximada a Open-Meteo","Usar",Act::Town(auto));
+            }
+            l.field("Buscar ciudad","Búsqueda en Open-Meteo · Actualización cada 15 min", Field::Town,"Ciudad");
+            for t in st.towns.iter().take(6) {
+                l.button(&t.name,&t.region,tr("Choose"),Act::Town(t.clone()));
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
             l.section(tr("Calendars"));
@@ -492,7 +499,7 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.toggle(tr("Look for new versions"), "Consulta GitHub cada 2 minutos. Tú decides si instalar.", cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

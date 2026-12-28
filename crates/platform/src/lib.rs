@@ -11,6 +11,7 @@ pub mod image;
 pub mod keys;
 pub mod media;
 mod accessories;
+pub mod banners;
 pub mod net;
 pub mod notify;
 pub mod power;

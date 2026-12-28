@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.7
+
+### Nuevo
+
+- Clima y cuentas permite buscar una ciudad o usar la zona aproximada de Windows con permiso. Smooth consulta Open-Meteo cada 15 minutos. Si Windows no facilita la ubicación, puedes elegir la ciudad manualmente.
+- Smooth busca versiones nuevas al arrancar, al volver de suspensión y cada dos minutos. El botón junto al reloj sigue visible hasta actualizar. Tú decides cuándo instalar.
+- Activa «Avisos solo en la isla» en la bienvenida o en Notificaciones para ocultar los banners de aplicaciones compatibles mientras Smooth está abierto. Al salir normalmente se restauran sus ajustes anteriores.
+- La tarjeta de música permite ajustar y silenciar Spotify desde el mezclador de Windows, incluso si usa otra salida. Cuando Spotify no tiene audio disponible, el control espera sin cambiar el volumen general.
+
 ## 0.7.6
 
 ### Nuevo

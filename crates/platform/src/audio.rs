@@ -47,6 +47,7 @@ pub enum Cmd {
     SessionMute(String, bool),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
+    Spotify(bool),
 }
 
 #[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
@@ -164,12 +165,18 @@ fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
         Ok(out)
     }
 }
+pub fn is_spotify(app:&str)->bool {
+    let id=app.rsplit(['\\','/']).next().unwrap_or("").to_ascii_lowercase();
+    matches!(id.as_str(),"spotify.exe"|"spotify"|"spotify.spotify") ||
+        (id.starts_with("spotifyab.spotifymusic_") && id.ends_with("!spotify"))
+}
 fn sessions(d: &IMMDevice) -> Vec<Session> {
     let mut out: Vec<Session> = vec![];
     for (c, v, exe) in controls(d).unwrap_or_default() {
         unsafe {
             let s = Session { exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive) };
             match out.iter_mut().find(|o| o.exe == s.exe) {
+                Some(o) if s.playing && !o.playing => *o=s,
                 Some(o) => o.playing |= s.playing,
                 None => out.push(s),
             }
@@ -236,6 +243,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
+        let mut spotify = false;
+        let mut spotify_device: Option<IMMDevice> = None;
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
@@ -270,13 +279,15 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
                     Cmd::Session(exe, x) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        let output = if is_spotify(exe) { spotify_device.as_ref().unwrap_or(d) } else { d };
+                        for (_, s, _) in controls(output).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
                         }
                     }
                     Cmd::SessionMute(exe, m) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        let output = if is_spotify(exe) { spotify_device.as_ref().unwrap_or(d) } else { d };
+                        for (_, s, _) in controls(output).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMute(*m, std::ptr::null());
                         }
                     }
@@ -293,6 +304,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Watch(w) => watch = *w,
+                Cmd::Spotify(w) => spotify = *w,
                 _ => {}
             }
             let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
@@ -301,6 +313,21 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
                 if watch {
                     now.sessions = sessions(d);
+                    spotify_device = None;
+                    if spotify && !now.sessions.iter().any(|s|is_spotify(&s.exe) && s.playing) {
+                        if let Ok(all)=e.EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE) {
+                            for i in 0..all.GetCount().unwrap_or_default() {
+                                let Ok(other)=all.Item(i) else { continue };
+                                if other.GetId().ok().map(take).as_ref()==Some(&now.device) {continue}
+                                if let Some(s)=sessions(&other).into_iter().find(|s|is_spotify(&s.exe) && s.playing) {
+                                    now.sessions.retain(|v|!is_spotify(&v.exe));
+                                    now.sessions.push(s);
+                                    spotify_device=Some(other);
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if now != last {
@@ -585,4 +612,27 @@ mod tests {
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) < rank("308046B0AF4A39CB", &game, 0.1, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) > rank("308046B0AF4A39CB", &[], 0.0, true));
     }
+}
+
+#[test]
+fn spotify_is_not_spotifast() {
+    assert!(is_spotify(r"C:\Program Files\Spotify\Spotify.exe"));
+    assert!(is_spotify("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
+    assert!(!is_spotify("spotifast.exe"));
+    assert!(!is_spotify("spotify-helper.exe"));
+}
+#[test]
+#[ignore = "Reads the local Windows audio mixer"]
+fn spotify_mixer_probe() {
+    let (tx,rx)=channel();
+    let audio=start(std::sync::Arc::new(move |s| {let _=tx.send(s);}));
+    audio.send(Cmd::Spotify(true)).unwrap();
+    audio.send(Cmd::Watch(true)).unwrap();
+    while let Ok(s)=rx.recv_timeout(Duration::from_secs(3)) {
+        if let Some(t)=s.sessions.iter().find(|s|is_spotify(&s.exe)){
+            println!("Spotify session found. Playing={} Muted={} Volume={}%",t.playing,t.muted,(t.volume*100.).round());
+            return;
+        }
+    }
+    println!("No Spotify audio session is open.");
 }

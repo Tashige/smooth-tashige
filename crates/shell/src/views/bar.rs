@@ -306,6 +306,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
+            if st.weather.is_none() && st.cfg.weather.town.is_some() && !st.weather_status.is_empty() {
+                chunk(f, tr("Weather"), st.weather_status.clone(), Act::Open(What::Settings(Page::Feeds)), &mut |f| {
+                    f.text("Clima", 12.0, 600, c.text);
+                });
+            }
             if !st.net.levels.is_empty() || st.net.devices.iter().any(|d| d.connected && d.battery.is_some()) {
                 let mut items = st.net.levels.clone();
                 items.extend(st.net.devices.iter().filter(|d| d.connected).filter_map(|d| Some((d.name.clone(), format!("{}%", d.battery?)))));

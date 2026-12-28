@@ -1,4 +1,4 @@
-//! Fetching new versions of the program, and the public contributions of a GitHub user. Nothing else goes through here.
+//! HTTPS for GitHub and Open-Meteo.
 use std::ffi::c_void;
 use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;
@@ -24,7 +24,7 @@ impl Drop for Handle {
 
 const LIMIT: usize = 8 << 20;
 /// The only places this asks. What GitHub sends on to from there is its own storage.
-const HOSTS: [&str; 2] = ["api.github.com", "github.com"];
+const HOSTS: [&str; 4] = ["api.github.com", "github.com", "api.open-meteo.com", "geocoding-api.open-meteo.com"];
 
 pub fn get(url: &str) -> Result<String> {
     fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -126,7 +126,7 @@ mod tests {
         assert!(fetch("", 10, |_| {}).is_err());
     }
     #[test]
-    fn only_github_is_asked() {
+    fn reject_unlisted_hosts() {
         for url in ["https://example.invalid/", "https://github.com.example.invalid/a", "https://example.invalid/github.com", "https://github.com@example.invalid/"] {
             assert_eq!(get(url).unwrap_err().code(), windows::Win32::Foundation::E_ACCESSDENIED, "{url}");
         }

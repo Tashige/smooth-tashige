@@ -68,16 +68,20 @@ pub fn draw(ui: &mut Ui, step: u8) {
             head(ui, &mut a, tr("How deep should it go?"), tr("Everything here can be undone with one click."));
             let g = &st.cfg.general;
             type Row<'a> = (&'a str, &'a str, bool, Act);
-            let rows: [Row; 3] = [
+            let rows: [Row; 4] = [
                 (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
                 (tr("Windows key and Alt+Tab"), tr("Open Start and the window switcher from here"), g.win_key && g.alt_tab, {
                     let on = !(g.win_key && g.alt_tab);
                     Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
                 }),
                 (tr("Start with Windows"), tr("Be there right after signing in"), st.autostart, Act::Autostart(!st.autostart)),
+                ("Avisos solo en la isla", "Oculta los banners de apps mientras usas Smooth", st.cfg.alerts.island_only && st.cfg.alerts.in_pill, Act::Set(Rc::new(|c| {
+                    c.alerts.island_only=!(c.alerts.island_only && c.alerts.in_pill);
+                    if c.alerts.island_only {c.alerts.in_pill=true;}
+                }))),
             ];
             for (t, s, on, act) in rows {
-                let r = a.cut_top(60.0).inset(0.0, 4.0);
+                let r = a.cut_top(55.0).inset(0.0, 2.5);
                 ui.card(r);
                 let pad = 16.0;
                 let q = r.inset(pad, 0.0);
