@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.9
+
+### Nuevo
+
+- La isla avisa automáticamente de nuevas versiones sin abrir Ajustes. Con la búsqueda activada, Smooth revisa el canal público de GitHub cada 20 segundos y verifica la publicación antes de avisar. Si la isla está ocupada o activas No molestar, el aviso espera su turno.
+- Smooth detecta cambios en el registro local de Claude cada cinco segundos. Al pasar el cursor por los anillos puedes ver la sesión, la semana y cuánto tiempo lleva sin actualizarse la lectura.
+
 ## 0.7.8
 
 ### Nuevo

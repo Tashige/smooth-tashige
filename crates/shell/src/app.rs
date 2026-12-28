@@ -77,6 +77,8 @@ pub enum Tick {
     Agents,
     /// Is there a new version?
     Update,
+    ReleaseFeed,
+    UpdateNotice,
     /// What an update has left behind can go.
     Clean,
     Save,
@@ -788,6 +790,12 @@ impl App {
                 (self.agents_at, self.st.agents) = (None, None);
                 self.dirty |= topic::APPS | topic::PILL;
             }
+            Tick::ReleaseFeed => {
+                if self.st.cfg.general.updates && self.st.update.newer().is_none() {
+                    crate::update::hint(&self.link);
+                }
+            }
+            Tick::UpdateNotice => self.update_notice(),
             Tick::Update => {
                 if self.st.cfg.general.updates {
                     if !self.st.update.busy() && self.st.update.stage != Stage::Looking { crate::update::look(&self.link); }
@@ -1260,6 +1268,14 @@ impl App {
                     self.dirty |= topic::LIMITS;
                 }
                 self.limits();
+            }
+            Msg::ReleaseHint(newer) => {
+                if self.st.cfg.general.updates && self.st.update.newer().is_none() {
+                    if newer && self.st.update.stage == Stage::Rest {
+                        self.after(Tick::Update, 0);
+                    }
+                    self.after(Tick::ReleaseFeed, if newer { LOOK } else { 20_000 });
+                }
             }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
@@ -2275,6 +2291,7 @@ impl App {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
+        self.after(Tick::ReleaseFeed, 20_000);
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 5000 });
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
@@ -2325,20 +2342,22 @@ impl App {
             }
         }
         self.dirty |= topic::UPDATE;
-        // Told once for each version, and not while somebody wants quiet. A later look tells it then.
+        self.update_notice();
+    }
+    fn update_notice(&mut self) {
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
-        let looking = asked || matches!(self.panel(), Some(What::Update));
-        let can_show = !self.quiet() && !self.game && !matches!(self.st.pill(), Pill::Code | Pill::Volume | Pill::Toast | Pill::Shot);
-        if !looking && !can_show {
+        if !self.st.cfg.general.updates || self.st.update.busy() || !self.memory.clone().tell(v) {
             return;
         }
-        if self.memory.tell(v) {
-            let _ = store::save(&crate::update::memory_file(), &self.memory);
-            if looking {
-                return;
-            }
-            self.say_update(&format!("New update: Smooth {v}"), tr("Click to see what is new"));
+        if !self.visible || self.quiet() || matches!(self.panel(), Some(What::Update))
+            || matches!(self.st.pill(), Pill::Code | Pill::Volume | Pill::Toast | Pill::Shot) {
+            self.after(Tick::UpdateNotice, 1500);
+            return;
         }
+        self.say_update(&format!("Nueva actualización · Smooth {v}"), tr("Click to see what is new"));
+        self.aside();
+        self.memory.tell(v);
+        let _ = store::save(&crate::update::memory_file(), &self.memory);
     }
     /// A timer goes on in the next copy.
     fn keep_timer(&self) {
@@ -2451,6 +2470,7 @@ impl App {
             self.after(Tick::Limits, 0);
         }
         if now.general.updates && !was.general.updates {
+            self.after(Tick::ReleaseFeed, 20_000);
             self.later(Tick::Update, LOOK);
             self.look_for_update();
         }

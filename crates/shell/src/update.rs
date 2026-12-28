@@ -46,6 +46,29 @@ pub fn clean_beside(exe: &Path) {
     }
 }
 
+// The public feed only prompts a normal, validated API check.
+fn hints_at_newer(feed: &str, own: release::Version) -> bool {
+    let prefix = format!("href=\"https://github.com/{REPO}/releases/tag/");
+    feed.split(&prefix).skip(1).filter_map(|s| release::Version::parse(s.split_once('"')?.0)).any(|v| v > own)
+}
+pub fn hint(link: &Link) {
+    let link = link.clone();
+    thread("release-feed", move || {
+        let newer = web::get(&format!("https://github.com/{REPO}/releases.atom"))
+            .is_ok_and(|feed| hints_at_newer(&feed, release::Version::own()));
+        link.send(Msg::ReleaseHint(newer));
+    });
+}
+#[test]
+fn feed_only_signals_new_stable_tags() {
+    let own = release::Version(0, 7, 8);
+    let feed = |tag| format!("<link href=\"https://github.com/{REPO}/releases/tag/{tag}\"/>");
+    assert!(hints_at_newer(&feed("v0.7.9"), own));
+    for tag in ["v0.7.7", "v0.7.8", "v0.7.9-rc"] {
+        assert!(!hints_at_newer(&feed(tag), own));
+    }
+}
+
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
