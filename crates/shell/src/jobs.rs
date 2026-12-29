@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    LocalNotice(crate::local_notice::Event),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Lyrics(String,Result<Vec<crate::lyrics::Lines>,&'static str>),

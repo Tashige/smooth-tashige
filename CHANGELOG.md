@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.13
+
+### Nuevo
+
+- Barra minimalista y controles con fondo. Haz clic en la línea para ocultar o mostrar la barra, mantenla pulsada para abrir el panel y usa Ctrl para hacer clic a través de ella.
+- Las notificaciones pueden seguir al cursor entre pantallas sin reiniciar su duración. WhatsApp de escritorio usa el destino original cuando está disponible.
+- Seis posiciones para la música fijada en pantalla completa y una opción para apartarla del cursor.
+- Mezclador ampliado con más salidas y acceso desde el menú de las aplicaciones. Control interno de Spotify cuando su ventana ofrece un deslizador accesible.
+- Búsqueda en ajustes, apertura en la pantalla del clic y opción de finalizar tareas.
+- Conector local de avisos opcional. Requiere instalación independiente y conserva la configuración local.
+
 ## 0.7.12
 
 ### Nuevo

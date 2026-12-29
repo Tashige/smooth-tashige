@@ -33,13 +33,23 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
-        Menu::Resource(exe, windows) => {
+        Menu::ConfirmEnd(exe, instances) => vec![
+            i(QUESTION, &st.app_name(exe), Act::None),
+            i(QUESTION, &format!("Procesos: {}",instances.len()), Act::None),
+            i(QUESTION, "Se perderá lo no guardado", Act::None),
+            i(NONE, tr("Cancel"), Act::None),
+            bad(g::STOP, tr("End task"), Act::EndResource(exe.clone(),instances.clone())),
+        ],
+        Menu::Resource(exe, windows, instances) => {
             let mut rows = vec![i(QUESTION, &st.app_name(exe), Act::None)];
             if windows.is_empty() {
                 rows.push(i(QUESTION, tr("No windows"), Act::None));
             } else {
                 let label = if windows.len() == 1 { tr("Close") } else { tr("Close all windows") };
                 rows.push(bad(g::CLOSE, label, Act::CloseResource(exe.clone(), windows.clone())));
+            }
+            if !instances.is_empty() && smooth_platform::stats::can_end(exe) {
+                rows.push(bad(g::STOP, tr("End task"), Act::Open(What::Menu(Menu::ConfirmEnd(exe.clone(),instances.clone())))));
             }
             rows.push(i(NONE, tr("Cancel"), Act::None));
             rows
@@ -75,6 +85,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
                 }
             }
+            v.push(i(g::WINDOW,tr("Volume mixer"),Act::Open(What::Quick(Quick::Sound))));
             v
         }
         Menu::StartApp(id) => {
@@ -99,8 +110,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Bar => {
             let mut v = vec![];
+            v.push(i(g::WINDOW,if st.collapsed.contains(&monitor) {"Show taskbar"}else{"Hide taskbar"},Act::CollapseBar));
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v.extend([i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None]);
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
@@ -113,16 +125,27 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::CenterMode => smooth_core::config::CenterMode::ALL.iter().map(|&mode| {
+            let glyph = if st.cfg.bar.center_mode == mode { g::CHECK } else { NONE };
+            i(glyph, mode.label(), Act::Set(std::rc::Rc::new(move |c| c.bar.center_mode = mode)))
+        }).collect(),
+        Menu::MusicPosition => [
+            ("Top left",[0.,0.]),("Top center",[0.5,0.]),("Top right",[1.,0.]),
+            ("Bottom left",[0.,1.]),("Bottom center",[0.5,1.]),("Bottom right",[1.,1.])
+        ].into_iter().map(|(label,pos)|i(if st.cfg.bar.pill_place()==Some(pos){g::CHECK}else{NONE},label,
+            Act::Set(std::rc::Rc::new(move |c|{c.bar.move_pill=true;c.bar.pill_at=Some(pos);})))) .collect(),
         Menu::MusicDisplay => {
             let option = |label: &str, name: Option<String>| {
                 let checked = st.cfg.bar.music_display == name;
                 i(if checked { g::CHECK } else { NONE }, label,
                     Act::Set(std::rc::Rc::new(move |c| c.bar.music_display = name.clone())))
             };
-            let mut rows = vec![option("Principal", None), option("Todas", Some("*".into()))];
+            let spanish=smooth_core::i18n::language_code()=="es";
+            let tr_primary=if spanish {"Principal"}else{"Primary"};
+            let mut rows = vec![option(tr_primary, None), option(if spanish {"Todas"}else{"All"}, Some("*".into()))];
             for (name, primary, _) in &st.music_displays {
                 let number = name.rsplit("DISPLAY").next().unwrap_or(name);
-                let suffix = if *primary { " · Principal" } else { "" };
+                let suffix = if *primary { if spanish {" · Principal"}else{" · Primary"} } else { "" };
                 rows.push(option(&format!("Monitor {number}{suffix}"), Some(name.clone())));
             }
             rows

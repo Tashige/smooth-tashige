@@ -190,7 +190,7 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
             .filter(|w| w.pid != std::process::id() && !p.exe.is_empty() && w.exe.eq_ignore_ascii_case(&p.exe))
             .map(|w| (w.hwnd, w.pid)).collect();
         ui.spot(r, &st.app_name(&p.exe), 8.0, Act::None).alt =
-            Act::Open(What::Menu(Menu::Resource(p.exe.clone(), windows)));
+            Act::Open(What::Menu(Menu::Resource(p.exe.clone(), windows, p.instances.clone())));
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);

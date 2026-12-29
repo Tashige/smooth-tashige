@@ -389,6 +389,9 @@ impl App {
             self.keep_open(h);
         }
         win::capture(Some(h));
+        if button==Button::Left && slot==Slot::Bar(Island::Pill) && self.st.pill_on(self.screens[n].m.id)==Pill::Handle && matches!(spot.act,Act::Toggle(What::Home)) {
+            self.later(Tick::HandleHold,450);
+        }
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
@@ -433,7 +436,22 @@ impl App {
         }
     }
 
+    pub fn hold_handle(&mut self) {
+        let Grab::Press{win:h,slot:slot @ Slot::Bar(Island::Pill),button:Button::Left,place,x,y,..}=self.grab else {return};
+        let Some(n)=self.index(h) else {return};
+        let monitor=self.screens[n].m.id;
+        if self.st.pill_on(monitor)!=Pill::Handle {return}
+        let (sx,sy)=self.pointer();
+        let (px,py)=self.screens[n].desktop_point(sx,sy);
+        if (px-x).hypot(py-y)>12. {return}
+        self.grab=Grab::None;
+        win::capture(None);
+        self.squeeze(n,slot,false);
+        self.feel(n,slot,place,None);
+        self.open(What::Home,Some(monitor),self.screens[n].island(Island::Pill));
+    }
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+        self.cancel(Tick::HandleHold);
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
             self.moved(h, sx, sy);
@@ -454,6 +472,7 @@ impl App {
                 }
                 let at = At { monitor, slot, from, x, y };
                 match button {
+                    Button::Left if slot==Slot::Bar(Island::Pill) && self.st.pill_on(monitor)==Pill::Handle && matches!(spot.act,Act::Toggle(What::Home)) => self.act(Act::CollapseBar,at),
                     Button::Left => self.act(spot.act, at),
                     Button::Right => {
                         // The menu is about this one, so the card next to the results should be too.
@@ -811,6 +830,7 @@ impl App {
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => { self.st.towns.clear(); self.later(Tick::Towns, 550); },
+            Field::SettingsSearch => self.dirty |= topic::EDIT | topic::VIEW,
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
             _ => {}
@@ -832,10 +852,14 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_F if ctrl && !menu && matches!(self.panel(),Some(What::Settings(_))) => {
+                self.set_field(Some(Field::SettingsSearch));
+                return;
+            }
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::SettingsSearch | Field::Search | Field::Filter | Field::Clips) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);

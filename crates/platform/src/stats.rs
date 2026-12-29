@@ -35,8 +35,44 @@ pub struct Stats {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
     pub exe: String,
+    pub instances: Vec<(u32,u64)>,
     pub cpu: f32,
     pub memory: u64,
+}
+
+pub fn can_end(exe: &str) -> bool {
+    let path = std::path::Path::new(exe);
+    let Some(name) = path.file_name().and_then(|n|n.to_str()) else {return false};
+    if matches!(name.to_ascii_lowercase().as_str(), "smooth.exe"|"smoothoffline.exe"|"local-notifier.exe"|"explorer.exe") {return false}
+    path.is_absolute() && std::env::var("SystemRoot").is_ok_and(|root| {
+        !path.to_string_lossy().to_ascii_lowercase().starts_with(&format!("{}\\",root.to_ascii_lowercase()))
+    })
+}
+
+/// Use the same handle to validate and close. A recycled PID must never be targeted.
+pub fn end_instance(exe: &str, pid: u32, created: u64) -> bool {
+    if !can_end(exe) || created == 0 || pid <= 4 || pid == std::process::id() || crate::wins::is_shell(pid) {return false}
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,false,pid) else {return false};
+        let (mut a,mut b,mut k,mut u) = Default::default();
+        let mut buf = [0u16;1024];
+        let mut n = buf.len() as u32;
+        let mut critical = windows::core::BOOL(1);
+        let ok = GetProcessTimes(p,&mut a,&mut b,&mut k,&mut u).is_ok() && ft(a)==created
+            && QueryFullProcessImageNameW(p,PROCESS_NAME_WIN32,PWSTR(buf.as_mut_ptr()),&mut n).is_ok()
+            && String::from_utf16_lossy(&buf[..n as usize]).eq_ignore_ascii_case(exe)
+            && IsProcessCritical(p,&mut critical).is_ok() && !critical.as_bool()
+            && TerminateProcess(p,1).is_ok();
+        let _=CloseHandle(p);
+        ok
+    }
+}
+#[test]
+fn protected_processes_cannot_be_ended() {
+    assert!(!can_end(r"C:\Windows\explorer.exe"));
+    assert!(!can_end(r"C:\tools\SmoothOffline.exe"));
+    assert!(!can_end("unknown"));
+    assert!(!end_instance(r"C:\tools\test.exe",std::process::id(),1));
 }
 
 #[derive(Default)]
@@ -116,7 +152,7 @@ impl Sampler {
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
             self.clear_top();
         }
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
+        let mut by_exe: HashMap<String, (f32, u64, Vec<(u32,u64)>)> = HashMap::new();
         let mut seen = HashMap::with_capacity(self.per_process.len());
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
@@ -139,7 +175,8 @@ impl Sampler {
                     let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
                     seen.insert(pid, (created, used));
                     if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
+                        let entry = by_exe.entry(exe).or_default();
+                        if created != 0 { entry.2.push((pid,created)); }
                         entry.0 += cpu;
                         entry.1 += c.PrivateUsage as u64;
                     }
@@ -151,7 +188,7 @@ impl Sampler {
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
+        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory, instances))| Process { exe, cpu, memory, instances }).collect();
         if by_memory {
             out.sort_by_key(|p| std::cmp::Reverse(p.memory));
         } else {

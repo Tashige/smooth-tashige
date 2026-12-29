@@ -55,13 +55,15 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = if i == Island::Pill { pill_height(st,ctx.monitor) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
-pub fn pill_height(st: &State) -> f32 {
-    match st.pill() {
+pub fn pill_height(st: &State, monitor:isize) -> f32 {
+    match st.pill_on(monitor) {
+        Pill::Handle if st.collapsed.contains(&monitor) => 38.0,
+        Pill::Handle => 32.0,
         Pill::Toast => 62.0,
         _ => PILL_H,
     }
@@ -74,7 +76,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
-        s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
+        s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill_on(ctx.monitor) == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
@@ -636,11 +638,24 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn pill(f: &mut Flow, st: &State, monitor: isize) {
     let c = f.c;
     match st.pill_on(monitor) {
+        Pill::Handle => {
+            let big=st.collapsed.contains(&monitor);
+            let (w,h)=if big {(168.,8.)}else{(88.,5.)};
+            let (ink,edge)=if st.cfg.bar.handle_dark {(0x111318,0xffffff)}else{(0xffffff,0x101722)};
+            f.add(w+24., |ui,r|{
+                ui.p.fill(r.center(w+2.,h+2.),h/2.+1.,smooth_core::color::rgb(edge).alpha(0.38));
+                ui.p.fill(r.center(w,h),h/2.,smooth_core::color::rgb(ink).alpha(0.90));
+            });
+        }
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
+            if st.cfg.bar.center_mode == smooth_core::config::CenterMode::Clock {
+                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+            } else {
+                f.text(&greeting(st), 13.5, 600, c.text);
+            }
             f.gap(20.0);
         }
         Pill::Agents => {
@@ -903,6 +918,16 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn secondary_handle_toggles_home() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.music_displays = vec![("main".into(),true,1),("other".into(),false,2)];
+        st.cfg.bar.center_mode = smooth_core::config::CenterMode::AutoHide;
+        assert_eq!(st.pill_on(2), Pill::Handle);
+        assert!(matches!(whole(&st, Island::Pill,2), Some((_,Act::Toggle(What::Home)))));
+    }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

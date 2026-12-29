@@ -50,12 +50,15 @@ fn brightness_never_controls_a_different_screen() {
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 
+fn mixer_extra(st:&State,ctx:Ctx)->f32 {
+    if st.mixer {(session_height(st)-112.).clamp(0.,(ctx.h-740.).clamp(0.,280.))}else{0.}
+}
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            60.0 + PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            mixer_extra(st,ctx) + 60.0 + PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Accessories => (128.0 + 80.0 * accessory_count(st).max(1) as f32).min(528.0),
         Quick::Wifi | Quick::Bluetooth => 440.0,
@@ -225,7 +228,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.tip = Some(label.into());
 
     // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(152.0);
+    let mut tiles = a.cut_top(152.0+mixer_extra(st,ui.ctx));
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
@@ -532,7 +535,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mixer_keeps_volume_and_tray_in_place() {
+    fn mixer_grows_for_long_session_lists() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
@@ -541,7 +544,7 @@ mod tests {
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 56.0);
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        assert!(size(&st, ctx, Quick::Main).1>closed.1);
         assert_eq!(session_height(&st), 560.0);
     }
 }

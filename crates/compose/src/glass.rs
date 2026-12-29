@@ -100,6 +100,7 @@ pub struct Glass {
     pub above: ContainerVisual,
     anchor: Cell<(f32, f32)>,
     values: RefCell<[Animated; 5]>,
+    background_visible: Cell<(bool, bool)>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
@@ -176,6 +177,7 @@ impl Glass {
             above,
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
+            background_visible: Cell::new((true, false)),
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
@@ -199,6 +201,18 @@ impl Glass {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(e)?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
         Ok(x)
+    }
+
+    /// Leave the content, hit targets and hover visuals intact.
+    pub fn background(&self, (on, minimal): (bool, bool)) -> Result<()> {
+        if self.background_visible.get() == (on, minimal) { return Ok(()); }
+        self.backdrop.SetIsVisible(on)?;
+        self.tint.SetIsVisible(on)?;
+        self.tint.SetOpacity(if minimal { 0.78 } else { 1.0 })?;
+        self.rim.SetIsVisible(on && !minimal)?;
+        self.shadow.SetIsVisible(on && !minimal)?;
+        self.background_visible.set((on, minimal));
+        Ok(())
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {

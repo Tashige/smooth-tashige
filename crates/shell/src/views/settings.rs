@@ -42,10 +42,12 @@ pub fn draw(ui: &mut Ui, p: Page) {
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
+    let searching = !ui.st.draft(Field::SettingsSearch).trim().is_empty();
+    ui.field(nav.cut_top(36.0),Field::SettingsSearch,local("Search settings","Buscar ajustes"),Some(g::SEARCH),13.0);
     nav.cut_top(6.0);
     for x in Page::ALL {
         let r = nav.cut_top(40.0).inset(0.0, 1.5);
-        let on = x == p;
+        let on = !searching && x == p;
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -63,12 +65,12 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
+    ui.text(if searching {local("Search results","Resultados")} else {page(p).1}, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
-        rows(&mut l, p);
+        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true, group: "", pending:false, section_name:String::new() };
+        populate(&mut l, p);
         1e5 - l.a.h
     };
     ui.out.body = Some((a, h + 12.0));
@@ -76,19 +78,26 @@ pub fn draw(ui: &mut Ui, p: Page) {
 
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    populate(&mut List { ui, a, dry: false, group:"",pending:false,section_name:String::new() },p);
 }
 
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    group: &'static str,
+    pending: bool,
+    section_name: String,
 }
 
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
     fn section(&mut self, s: &str) {
+        if !self.group.is_empty() {self.section_name=s.into(); return;}
+        self.heading(s);
+    }
+    fn heading(&mut self, s:&str) {
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -100,6 +109,10 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        if !self.group.is_empty() {
+            if !matches_query(self.ui.st.draft(Field::SettingsSearch),self.group,&self.section_name,title,sub) {return None;}
+            if self.pending {self.heading(self.group); self.pending=false;}
+        }
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -162,6 +175,7 @@ impl List<'_, '_, '_> {
         }
     }
     fn note(&mut self, s: &str) {
+        if !self.group.is_empty() {return;}
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -195,6 +209,29 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
+fn local(en:&'static str, es:&'static str)->&'static str {
+    if smooth_core::i18n::language_code()=="es" {es} else {en}
+}
+fn matches_query(q:&str,group:&str,section:&str,title:&str,sub:&str)->bool{
+    let text=format!("{group} {section} {title} {sub}").to_lowercase();
+    q.split_whitespace().all(|term|text.contains(&term.to_lowercase()))
+}
+#[test]
+fn settings_search_matches_across_fields(){
+    assert!(matches_query("MONITOR mouse","Notifications","","Cursor monitor","Follow the mouse"));
+    assert!(!matches_query("mouse lyrics","Notifications","","Cursor monitor","Follow the mouse"));
+}
+fn populate(l:&mut List,p:Page) {
+    if l.ui.st.draft(Field::SettingsSearch).trim().is_empty() {return rows(l,p);}
+    let start=l.a.h;
+    for x in Page::ALL {
+        l.group=page(x).1;
+        l.pending=true;
+        l.section_name.clear();
+        rows(l,x);
+    }
+    if l.a.h==start {l.group="";l.note(tr("Nothing matches"));}
+}
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -265,24 +302,34 @@ fn rows(l: &mut List, p: Page) {
                     if c.bar.above_fullscreen {c.bar.pin_music=false;}
                 });
             }
+            l.toggle(local("Transparent bar","Barra sin fondo"), local("Show app icons without a background","Iconos de aplicaciones sin marco"), cfg.bar.bare_bar, |c| c.bar.bare_bar ^= true);
+            if cfg.bar.bare_bar {
+                l.toggle(local("Glass behind widgets","Vidrio en indicadores"), local("Add a backdrop to the clock, weather, battery and performance","Fondo para la hora, el clima, la batería y el rendimiento"), cfg.bar.glass_widgets, |c| c.bar.glass_widgets ^= true);
+            }
+            l.toggle(local("Open apps on the clicked monitor","Abrir donde hago clic"), local("Bring the window to the screen where you click its icon","Trae la ventana de la app al monitor donde pulsas su icono"), cfg.bar.open_here, |c| c.bar.open_here ^= true);
+            l.toggle("Black handle","Use black instead of white",cfg.bar.handle_dark, |c| c.bar.handle_dark ^=true);
+            l.toggle("Handle on primary display","Click to hide or show the bar. Hold for Home. Ctrl clicks through.",cfg.bar.handle_primary,|c|c.bar.handle_primary ^=true);
+            l.select(local("Center island","Isla central"), local("Notifications only also hides music on the bar","Solo avisos oculta también la música de la barra"), cfg.bar.center_mode.label(), 156.0, Menu::CenterMode);
             l.toggle("Pin music above apps", "Show playing music in fullscreen. Alerts appear unless Do not disturb is on.", cfg.bar.pin_music, |c| {
                 c.bar.toggle_music_pin();
             });
             {
                 let label = match cfg.bar.music_display.as_deref() {
-                    None => "Principal".to_string(),
-                    Some("*") => "Todas".to_string(),
+                    None => local("Primary","Principal").to_string(),
+                    Some("*") => local("All","Todas").to_string(),
                     Some(name) if st.music_displays.iter().any(|d| d.0.eq_ignore_ascii_case(name)) =>
                         format!("Monitor {}", name.rsplit("DISPLAY").next().unwrap_or(name)),
-                    _ => "Principal (respaldo)".to_string(),
+                    _ => local("Primary (fallback)","Principal (respaldo)").to_string(),
                 };
-                l.select("Música y letras", "En la barra y al fijar sobre aplicaciones", &label, 150.0, Menu::MusicDisplay);
+                l.select(local("Music and lyrics","Música y letras"), local("Choose a monitor for the bar and pinned music","En la barra y al fijar sobre aplicaciones"), &label, 150.0, Menu::MusicDisplay);
             }
             if cfg.bar.pin_music {
-                l.toggle("Clics a través de la música", "En pantalla completa. Mantén Ctrl para tocarla o moverla", cfg.bar.click_through, |c| c.bar.click_through ^= true);
-                l.toggle("Mover la música", "Arrástrala en pantalla completa. Al salir vuelve a la barra", cfg.bar.move_pill, |c| c.bar.move_pill ^= true);
+                l.toggle(local("Click through music","Clics a través de la música"), local("In fullscreen, hold Ctrl to interact or drag","En pantalla completa. Mantén Ctrl para tocarla o moverla"), cfg.bar.click_through, |c| c.bar.click_through ^= true);
+                l.select("Music position","Pinned music in fullscreen","Choose",100.,Menu::MusicPosition);
+                l.toggle("Move away from cursor","Return when the pointer leaves the original position",cfg.bar.dodge_music,|c| c.bar.dodge_music ^=true);
+                l.toggle(local("Move music","Mover la música"), local("Drag in fullscreen. Music returns to the bar when you exit","Arrástrala en pantalla completa. Al salir vuelve a la barra"), cfg.bar.move_pill, |c| c.bar.move_pill ^= true);
                 if cfg.bar.pill_place().is_some() {
-                    l.button("Lugar de la música", "La moviste en pantalla completa", "Restablecer", Act::Set(Rc::new(|c| c.bar.pill_at = None)));
+                    l.button(local("Music position","Lugar de la música"), local("Custom fullscreen position","La moviste en pantalla completa"), local("Reset","Restablecer"), Act::Set(Rc::new(|c| c.bar.pill_at = None)));
                 }
             }
             l.section(tr("Islands"));
@@ -315,7 +362,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "Playback, lyrics and speaker spectrum", cfg.home.media, |c| c.home.media ^= true);
-            l.toggle("Solo música en la isla", "Oculta navegadores, juegos y otras apps de video.", cfg.home.music_only_island, |c| c.home.music_only_island ^= true);
+            l.toggle(local("Music players only","Solo música en la isla"), local("Hide browsers, games and video apps from the island","Oculta navegadores, juegos y otras apps de video."), cfg.home.music_only_island, |c| c.home.music_only_island ^= true);
             l.toggle("Music at bottom", "Keep playback controls near the bar", cfg.home.music_bottom, |c| c.home.music_bottom ^= true);
             l.toggle("Automatic lyrics", "Better Lyrics · Title, artist, album, duration", cfg.home.auto_lyrics, |c| c.home.auto_lyrics ^= true);
             l.button("Local lyrics", "Artist - Title.lrc", "Open folder", Act::Url(crate::lyrics::folder().to_string_lossy().into_owned()));
@@ -341,11 +388,12 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
-            l.toggle("Avisos solo en la isla", "Oculta banners de apps mientras Smooth está abierto", cfg.alerts.island_only && cfg.alerts.in_pill, |c| {
+            l.toggle(local("Notifications on the cursor monitor","Avisos en el monitor del cursor"), local("Move alerts with the pointer without restarting the timer","Mover avisos con el cursor sin reiniciar su duración"), cfg.alerts.cursor_alerts, |c| c.alerts.cursor_alerts ^= true);
+            l.toggle(local("Island notifications only","Avisos solo en la isla"), local("Hide Windows banners while Smooth is running","Oculta banners de apps mientras Smooth está abierto"), cfg.alerts.island_only && cfg.alerts.in_pill, |c| {
                 c.alerts.island_only=!(c.alerts.island_only && c.alerts.in_pill);
                 if c.alerts.island_only {c.alerts.in_pill=true;}
             });
-            l.toggle("Mostrar mensajes de WhatsApp", "Vista previa en la isla y el panel para avisos nuevos", cfg.alerts.whatsapp_preview, |c| c.alerts.whatsapp_preview ^= true);
+            l.toggle(local("Show WhatsApp messages","Mostrar mensajes de WhatsApp"), local("Preview new messages in the island and panel","Vista previa en la isla y el panel para avisos nuevos"), cfg.alerts.whatsapp_preview, |c| c.alerts.whatsapp_preview ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
@@ -363,8 +411,31 @@ fn rows(l: &mut List, p: Page) {
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.button("¿También te salen los avisos de Windows?", "Enciende allí «No molestar»: seguirán llegando a Smooth", tr("Open settings"), Act::Url("ms-settings:notifications".into()));
-            l.note("No apagues «Notificaciones» en Windows: dejarían de llegar también a Smooth.");
+            l.button(local("Seeing duplicate Windows notifications?","¿También te salen los avisos de Windows?"), local("Turn on Do not disturb in Windows to keep alerts in Smooth","Enciende allí «No molestar»: seguirán llegando a Smooth"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            l.note(local("Keep Windows notifications enabled so Smooth can receive them.","No apagues «Notificaciones» en Windows: dejarían de llegar también a Smooth."));
+            if st.local_notice.is_none() {
+                l.button(local("Advanced options","Opciones avanzadas"),local("Only on this PC","Solo en este equipo"),if st.notice_details {"Hide"}else{"Show"},Act::NoticeDetails);
+                if st.notice_details {l.note(local("Email codes require a separately installed private connector.","Los códigos por correo requieren un conector privado instalado por separado."));}
+            }
+            if let Some((status, connected)) = &st.local_notice {
+                l.button(local("Advanced options","Opciones avanzadas"), local("Only on this PC","Solo en este equipo"), if st.notice_details {local("Hide","Ocultar")} else {local("Show","Ver")}, Act::NoticeDetails);
+                if st.notice_details {
+                    l.toggle(local("Email codes","Códigos por correo"), local("Pause checking without disconnecting the account","Desactivar pausa la consulta y conserva la cuenta"), cfg.alerts.private_mail, |c| c.alerts.private_mail ^= true);
+                    if cfg.alerts.private_mail || *connected {
+                        let summary = if smooth_core::i18n::language_code()!="en" {status.as_str()} else {match status.as_str(){
+                        "Conectado · Solo lectura"=>"Connected · Read only",
+                        "Selecciona el JSON de escritorio para conectar"=>"Select your desktop OAuth JSON to connect",
+                        "En pausa · Activa los códigos de acceso"=>"Paused · Enable email and login codes",
+                        "Vuelve a conectar tu cuenta de Google"=>"Reconnect your Google account",
+                        "Completa la autorización en Google…"=>"Finish signing in with Google…",
+                        "Comprobando la conexión…"=>"Checking connection…",
+                        "Elige tu cliente OAuth de Google…"=>"Select your Google OAuth client…",
+                        _=>"Check the connection and permissions",
+                    }};
+                    l.button(local("Private email","Correo privado"), summary, if *connected {local("Disconnect","Desconectar")} else {local("Connect","Conectar")}, Act::LocalNotice);
+                    }
+                }
+            }
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
@@ -454,16 +525,16 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Feeds => {
             l.button("Saved files", "Offline snapshots", "Open folder", Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
-            l.section("Clima · Open-Meteo");
+            l.section(local("Weather · Open-Meteo","Clima · Open-Meteo"));
             let auto=crate::jobs::windows_town();
             if let Some(t)=&cfg.weather.town {
                 let sub=if st.weather.is_none() && !st.weather_status.is_empty(){&st.weather_status}else{&t.region};
-                l.button(&t.name, sub, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None)));
+                l.button(if t.name=="Mi zona" {local("My area","Mi zona")}else{&t.name}, if sub=="Ubicación de Windows"{local("Windows location","Ubicación de Windows")}else{sub}, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None)));
             }
             if cfg.weather.town.as_ref()!=Some(&auto) {
-                l.button("Ubicación de Windows","Envía la zona aproximada a Open-Meteo","Usar",Act::Town(auto));
+                l.button(local("Windows location","Ubicación de Windows"),local("Send approximate location to Open-Meteo","Envía la zona aproximada a Open-Meteo"),local("Use","Usar"),Act::Town(auto));
             }
-            l.field("Buscar ciudad","Búsqueda en Open-Meteo · Actualización cada 15 min", Field::Town,"Ciudad");
+            l.field(local("Search for a city","Buscar ciudad"),local("Open-Meteo · Updates every 15 minutes","Búsqueda en Open-Meteo · Actualización cada 15 min"), Field::Town,local("City","Ciudad"));
             for t in st.towns.iter().take(6) {
                 l.button(&t.name,&t.region,tr("Choose"),Act::Town(t.clone()));
             }
@@ -497,7 +568,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::About => {
             l.section(smooth_core::APP);
-            l.note("Modificada por Tashige · Basada en Smooth 0.6.0 de fursonek");
+            l.note(local("Modified by Tashige · Based on Smooth 0.6.0 by fursonek","Modificada por Tashige · Basada en Smooth 0.6.0 de fursonek"));
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
@@ -509,7 +580,7 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            l.toggle(tr("Look for new versions"), "Consulta novedades en GitHub cada 20 segundos. Tú decides si instalar.", cfg.general.updates, |c| c.general.updates ^= true);
+            l.toggle(tr("Look for new versions"), local("Check GitHub every 20 seconds. You choose when to install.","Consulta novedades en GitHub cada 20 segundos. Tú decides si instalar."), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

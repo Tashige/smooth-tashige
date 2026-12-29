@@ -11,6 +11,7 @@ mod install;
 mod jobs;
 mod layout;
 mod lyrics;
+mod local_notice;
 mod lrclib;
 mod ttml;
 mod reading;

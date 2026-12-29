@@ -60,8 +60,11 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    CenterMode,
+    MusicPosition,
     MusicDisplay,
-    Resource(String, Vec<(isize, u32)>),
+    Resource(String, Vec<(isize, u32)>, Vec<(u32,u64)>),
+    ConfirmEnd(String, Vec<(u32,u64)>),
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -104,6 +107,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    SettingsSearch,
     Search,
     Todo,
     Agenda,
@@ -159,6 +163,9 @@ pub enum Claude {
 impl Act {
     /// Bind the destination while drawing, before another notification can replace it.
     pub fn notification(n: &os::notify::Note) -> Self {
+        if n.aumid.eq_ignore_ascii_case(os::notify::WHATSAPP) {
+            if let Some(args)=&n.discord_args {return Self::WhatsAppOpen(n.id,args.clone());}
+        }
         if n.aumid.eq_ignore_ascii_case(os::notify::DISCORD) {
             if let Some(args) = &n.discord_args {
                 return Self::DiscordOpen(n.id, args.clone());
@@ -205,6 +212,7 @@ pub enum Act {
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
+    EndResource(String, Vec<(u32,u64)>),
     CloseResource(String, Vec<(isize, u32)>),
     Media(os::media::Cmd),
     Lyrics(bool),
@@ -230,11 +238,15 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    WhatsAppOpen(u32,String),
     DiscordOpen(u32, String),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    CollapseBar,
+    NoticeDetails,
+    LocalNotice,
     CopyCode,
     Day(Date),
     Month,
@@ -320,6 +332,7 @@ impl Timer {
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
+    pub monitor: isize,
     pub note: os::notify::Note,
     pub until: Instant,
     /// Where a click leads.
@@ -365,6 +378,7 @@ impl Update {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Code {
+    pub monitor: isize,
     pub digits: String,
     pub from: String,
     pub copied: bool,
@@ -383,6 +397,7 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
+    Handle,
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
@@ -449,6 +464,8 @@ pub struct State {
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
+    pub notice_details: bool,
+    pub local_notice: Option<(String,bool)>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -494,6 +511,7 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    pub collapsed: Vec<isize>,
     pub music_displays: Vec<(String,bool,isize)>,
     pub claude_ready: bool,
     pub autostart: bool,
@@ -545,6 +563,8 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            notice_details: false,
+            local_notice: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -580,6 +600,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            collapsed: Vec::new(),
             music_displays: Vec::new(),
             claude_ready: false,
             autostart: false,
@@ -636,10 +657,14 @@ impl State {
     }
     /// Its own volume, while Spotifast is the player on show.
     pub fn spotifast_volume(&self) -> Option<f32> {
+        if self.spotify_player() {return self.spotifast;}
         self.track.as_ref().filter(|t| t.app.eq_ignore_ascii_case(os::spotifast::FILE)).and(self.spotifast)
     }
     /// Where Spotifast runs from, while it is the player on show.
     pub fn spotifast_path(&self) -> Option<String> {
+        if self.spotify_player() {
+            return self.wins.iter().find(|w|os::audio::is_spotify(&w.exe)).map(|w|format!("spotify-window:{}",w.hwnd));
+        }
         self.track.as_ref().filter(|t| t.app.eq_ignore_ascii_case(os::spotifast::FILE))?;
         let its = |p: &&str| p.rsplit_once('\\').is_some_and(|(_, f)| f.eq_ignore_ascii_case(os::spotifast::FILE));
         let sounds = self.sound.sessions.iter().map(|s| s.exe.as_str());
@@ -679,6 +704,11 @@ impl State {
             own
         }
     }
+    pub fn click_windows(&self,id:&str,monitor:isize)->Vec<isize>{
+        let windows=self.windows_on(id,monitor);
+        let prefer_here=self.cfg.bar.open_here && windows.iter().any(|w|w.monitor==monitor);
+        windows.into_iter().filter(|w|!prefer_here || w.monitor==monitor).map(|w|w.hwnd).collect()
+    }
     pub fn shows_music(&self, monitor: isize) -> bool {
         let Some(name) = self.cfg.bar.music_display.as_deref() else {
             return self.music_displays.iter().find(|d| d.2 == monitor).map_or(monitor == self.main, |d| d.1);
@@ -688,19 +718,51 @@ impl State {
             .map_or_else(|| self.music_displays.iter().any(|d| d.2 == monitor && d.1), |d| d.2 == monitor)
     }
     pub fn pill_on(&self, monitor: isize) -> Pill {
-        match self.pill() {
+        use smooth_core::config::CenterMode;
+        let content = match self.pill_for(Some(monitor)) {
             Pill::Media if !self.shows_music(monitor) => Pill::Idle,
             other => other,
+        };
+        if self.collapsed.contains(&monitor) && !matches!(content,Pill::Code | Pill::Toast | Pill::Volume | Pill::Shot) {
+            return Pill::Handle;
+        }
+        if content == Pill::Idle
+            && matches!(self.cfg.bar.center_mode, CenterMode::AutoHide | CenterMode::Notices)
+            && self.music_displays.iter().any(|d| d.2 == monitor && (!d.1 || self.cfg.bar.handle_primary))
+        {
+            Pill::Handle
+        } else {
+            content
         }
     }
     pub fn pill(&self) -> Pill {
+        self.pill_for(None)
+    }
+    pub fn follow_alerts(&mut self,monitor:isize)->bool {
+        if !self.cfg.alerts.cursor_alerts {return false}
+        let mut changed=false;
+        if let Some(t)=&mut self.toast {changed |= t.monitor!=monitor; t.monitor=monitor;}
+        if let Some(c)=&mut self.code {changed |= c.monitor!=monitor; c.monitor=monitor;}
+        changed
+    }
+    pub fn alert_on(&self, target: isize, monitor: isize) -> bool {
+        if !self.cfg.alerts.cursor_alerts { return true; }
+        let destination = if self.music_displays.iter().any(|d| d.2 == target) { target } else { self.main };
+        monitor == destination
+    }
+    fn pill_for(&self, monitor: Option<isize>) -> Pill {
+        let on_screen = |target| monitor.is_none_or(|m| self.alert_on(target, m));
         let now = Instant::now();
         let media = self.track.as_ref().filter(|t| !self.cfg.home.music_only_island || os::media::island_player(&t.app));
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().filter(|t| on_screen(t.monitor)).map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
+        if self.cfg.bar.center_mode == smooth_core::config::CenterMode::Notices {
+            return if self.code.as_ref().is_some_and(|c| c.until > now && on_screen(c.monitor)) { Pill::Code }
+                else if toast.is_some() { Pill::Toast } else { Pill::Idle };
+        }
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if self.code.as_ref().is_some_and(|c| c.until > now) {
+        } else if self.code.as_ref().is_some_and(|c| c.until > now && on_screen(c.monitor)) {
             Pill::Code
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
@@ -781,6 +843,7 @@ mod tests {
         assert_eq!(st.pill(), Pill::Media);
         st.cfg.home.music_only_island = true;
         st.track.as_mut().unwrap().app = "spotifast.exe".into();
+        st.cfg.bar.handle_primary=false;
         st.music_displays = vec![("A".into(), false, 1), ("B".into(), true, 2)];
         assert_eq!(st.pill_on(1), Pill::Idle);
         assert_eq!(st.pill_on(2), Pill::Media);
@@ -793,6 +856,51 @@ mod tests {
         st.cfg.bar.music_display = Some("unplugged".into());
         assert_eq!(st.pill_on(2), Pill::Media);
         assert_eq!(st.pill(), Pill::Media);
+        st.track.as_mut().unwrap().playing = true;
+        st.toast = Some(Toast {
+            monitor: 1,
+            note: os::notify::Note { id: 1, app: "Discord".into(), aumid: String::new(), title: "Test".into(),
+                body: String::new(), at: 0, face: None, discord_args: None, link: None },
+            until: Instant::now() + std::time::Duration::from_secs(10),
+            to: To::Sender,
+        });
+        assert_eq!(st.pill_on(1), Pill::Toast);
+        assert_eq!(st.pill_on(2), Pill::Media);
+        let expiry=st.toast.as_ref().unwrap().until;
+        st.collapsed.push(2);
+        assert_eq!(st.pill_on(2),Pill::Handle);
+        assert!(st.follow_alerts(2));
+        // The selected music display was unplugged. Only the primary (2) can show music.
+        assert_eq!(st.pill_on(1),Pill::Idle);
+        assert_eq!(st.pill_on(2),Pill::Toast);
+        assert!(!st.follow_alerts(2));
+        assert!(st.follow_alerts(1));
+        assert_eq!(st.toast.as_ref().unwrap().until,expiry);
+        assert_eq!(st.pill_on(2),Pill::Handle);
+        st.collapsed.clear();
+        st.cfg.bar.center_mode = smooth_core::config::CenterMode::Notices;
+        assert_eq!(st.pill_on(1), Pill::Toast);
+        assert_eq!(st.pill_on(2), Pill::Idle);
+    }
+    #[test]
+    fn notices_stay_on_arrival_monitor_and_fall_back_when_unplugged() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.main=1;
+        st.music_displays=vec![("A".into(),true,1),("B".into(),false,2)];
+        st.code=Some(Code{monitor:2,digits:"123456".into(),from:"Test".into(),copied:false,until:Instant::now()+std::time::Duration::from_secs(10)});
+        st.monitor=1;
+        assert_eq!(st.pill_on(2),Pill::Code);
+        assert_eq!(st.pill_on(1),Pill::Idle);
+        let expiry=st.code.as_ref().unwrap().until;
+        assert!(st.follow_alerts(1));
+        assert_eq!(st.pill_on(2),Pill::Idle);
+        assert!(st.follow_alerts(2));
+        assert_eq!(st.code.as_ref().unwrap().until,expiry);
+        st.cfg.alerts.cursor_alerts=false;
+        assert_eq!(st.pill_on(1),Pill::Code);
+        st.cfg.alerts.cursor_alerts=true;
+        st.music_displays.pop();
+        assert_eq!(st.pill_on(1),Pill::Code);
     }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
@@ -807,6 +915,12 @@ mod tests {
         let shown = |st: &State, m| st.tasks_on(m).iter().map(|t| format!("{}{}", t.id, t.windows.len())).collect::<Vec<_>>().join(" ");
         let windows = |st: &State, id, m| st.windows_on(id, m).iter().map(|w| w.hwnd).collect::<Vec<_>>();
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a2 b1".into(), "pin0 a2 b1".into()));
+        st.cfg.bar.open_here = true;
+        assert_eq!(st.click_windows("a",2),[11]);
+        assert_eq!(st.click_windows("b",2),[12]);
+        assert!(st.click_windows("missing",2).is_empty());
+        st.cfg.bar.open_here = false;
+        assert_eq!(st.click_windows("a",2),[10,11]);
         st.cfg.bar.apps_on = AppsOn::MainAndOwn;
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a2 b1".into(), "a1".into()));
         assert_eq!((windows(&st, "a", 1), windows(&st, "a", 2)), (vec![10, 11], vec![11]));

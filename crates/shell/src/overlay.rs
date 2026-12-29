@@ -189,6 +189,7 @@ pub struct Overlay {
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
     /// Clicks on the pill go to what is under it.
+    pub dodging: bool,
     through: bool,
     hide_at: Option<Instant>,
 }
@@ -251,6 +252,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            dodging:false,
             through: false,
             hide_at: None,
         };
@@ -357,8 +359,14 @@ impl Overlay {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
         }
+        if st.collapsed.contains(&self.m.id) && panel.is_none() && st.pill_on(self.m.id)==crate::state::Pill::Handle {
+            if let Some((_,r))=places.iter_mut().find(|p|p.0==Island::Pill) {
+                r.x=((self.ctx.w-r.w)*0.5).round();
+                r.y=self.ctx.h-r.h;
+            }
+        }
         let carried = shown.pill.filter(|p| p.0 == self.m.id).map(|p| p.1);
-        if let Some(at) = carried.or(st.cfg.bar.pill_place()).filter(|_| self.floats()) {
+        if let Some(at) = carried.or_else(|| {let p=st.cfg.bar.pill_place(); if self.dodging && st.pill_on(self.m.id)==crate::state::Pill::Media {let [x,y]=p.unwrap_or([0.5,1.]);Some([x,if y<0.5{1.}else{0.}])}else{p}}).filter(|_| self.floats() && st.pill_on(self.m.id)==crate::state::Pill::Media) {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1 = layout::float(self.ctx, p.1, at);
             }
@@ -618,18 +626,18 @@ impl Overlay {
     fn mask(&mut self, st: &State) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
-        if self.side != Side::Here && !self.kept_off {
+        if self.side != Side::Here && !self.kept_off && !st.collapsed.contains(&self.m.id) {
             // A thread at the edge brings the bar back.
             let strip = (2.0 * k).round().max(2.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && !self.through && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && (!self.through || b.0 != Island::Pill) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0) && !self.through).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0) && (!self.through || b.0 != Island::Pill)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
         }
@@ -649,7 +657,7 @@ impl Overlay {
     /// desktop has all of its corner.
     fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
         // Away from the edge, only the pill itself.
-        if i == Island::Pill && st.cfg.bar.pill_place().is_some() && self.floats() {
+        if i == Island::Pill && ((st.cfg.bar.pill_place().is_some() || self.dodging) && self.floats() || st.collapsed.contains(&self.m.id)) {
             return r;
         }
         let corner = i == Island::ShowDesktop && r.right() > self.ctx.w - layout::MARGIN - 1.0;

@@ -244,7 +244,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut last = Sound::default();
         let mut watch = false;
         let mut spotify = false;
-        let mut spotify_device: Option<IMMDevice> = None;
+        let mut outputs=std::collections::HashMap::<String,IMMDevice>::new();
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
@@ -279,14 +279,14 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
                     Cmd::Session(exe, x) => {
-                        let output = if is_spotify(exe) { spotify_device.as_ref().unwrap_or(d) } else { d };
+                        let output = outputs.get(exe).unwrap_or(d);
                         for (_, s, _) in controls(output).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
                         }
                     }
                     Cmd::SessionMute(exe, m) => {
-                        let output = if is_spotify(exe) { spotify_device.as_ref().unwrap_or(d) } else { d };
+                        let output = outputs.get(exe).unwrap_or(d);
                         for (_, s, _) in controls(output).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMute(*m, std::ptr::null());
                         }
@@ -313,21 +313,21 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
                 if watch {
                     now.sessions = sessions(d);
-                    spotify_device = None;
-                    if spotify && !now.sessions.iter().any(|s|is_spotify(&s.exe) && s.playing) {
-                        if let Ok(all)=e.EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE) {
-                            for i in 0..all.GetCount().unwrap_or_default() {
-                                let Ok(other)=all.Item(i) else { continue };
-                                if other.GetId().ok().map(take).as_ref()==Some(&now.device) {continue}
-                                if let Some(s)=sessions(&other).into_iter().find(|s|is_spotify(&s.exe) && s.playing) {
-                                    now.sessions.retain(|v|!is_spotify(&v.exe));
-                                    now.sessions.push(s);
-                                    spotify_device=Some(other);
-                                    break;
-                                }
+                    outputs.clear();
+                    if let Ok(all)=e.EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE) {
+                        for i in 0..all.GetCount().unwrap_or_default() {
+                            let Ok(other)=all.Item(i) else {continue};
+                            if other.GetId().ok().map(take).as_ref()==Some(&now.device) {continue}
+                            for s in sessions(&other) {
+                                if s.exe.is_empty() || (spotify && !is_spotify(&s.exe) && !s.playing) {continue}
+                                if now.sessions.iter().any(|v|v.exe==s.exe && (v.playing || !s.playing)) {continue}
+                                now.sessions.retain(|v|v.exe!=s.exe);
+                                outputs.insert(s.exe.clone(),other.clone());
+                                now.sessions.push(s);
                             }
                         }
                     }
+                    now.sessions.sort_by_key(|v|!v.playing);
                 }
             }
             if now != last {

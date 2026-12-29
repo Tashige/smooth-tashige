@@ -233,7 +233,7 @@ fn media(ui: &mut Ui, r: Rect) {
 fn volume(ui: &mut Ui, mut r: Rect, tint: smooth_core::color::Color) {
     let (st, c) = (ui.st, ui.c);
     let (level, muted, name, mute, slide) = match (st.spotifast_volume(), st.player_session()) {
-        (Some(v), _) => (v, v <= 0.0, "Spotifast".to_string(), Act::MuteSpotifast, Slide::Spotifast),
+        (Some(v), _) => (v, v <= 0.0, if st.spotify_player() {"Spotify"}else{"Spotifast"}.to_string(), Act::MuteSpotifast, Slide::Spotifast),
         (_, None) if st.spotify_player() => {
             ui.text("Spotify · Esperando audio",r,12.0,500,c.dim);
             return;
@@ -242,7 +242,7 @@ fn volume(ui: &mut Ui, mut r: Rect, tint: smooth_core::color::Color) {
         _ => (st.sound.volume, st.sound.muted, String::new(), Act::Mute, Slide::Volume),
     };
     let v = if muted { 0.0 } else { level.clamp(0.0, 1.0) };
-    if st.spotify_player() {ui.text("Spotify",r.cut_left(49.0),11.5,600,c.dim);}
+    if st.spotify_player() {let direct=st.spotifast_volume().is_some();ui.text(if direct {"Spotify"}else{"Spotify · Windows"},r.cut_left(if direct {49.}else{106.}),11.5,600,c.dim);}
     let icon = r.cut_left(24.0);
     ui.p.icon(glyph_of(level, muted), icon, 14.0, c.dim);
     let s = ui.spot(icon, if muted { tr("Unmute") } else { tr("Mute") }, 8.0, mute);

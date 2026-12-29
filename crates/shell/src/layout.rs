@@ -18,7 +18,11 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    use smooth_core::config::CenterMode;
+    let hide_center = matches!(st.cfg.bar.center_mode, CenterMode::AutoHide | CenterMode::Notices)
+        && !matches!(grown, Some((Island::Pill, _)))
+        && st.pill_on(ctx.monitor) == crate::state::Pill::Idle;
+    let mut items: Vec<_> = order.iter().filter(|i| !hide_center || **i != Island::Pill).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
@@ -86,7 +90,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
-            _ if p.kind == Island::Pill => bar::pill_height(st),
+            _ if p.kind == Island::Pill => bar::pill_height(st,ctx.monitor),
             _ => bar::H,
         };
         // Panels grow away from the edge.
@@ -104,7 +108,7 @@ pub fn float(ctx: Ctx, r: Rect, at: [f32; 2]) -> Rect {
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
+    let inset = MARGIN + bar::pill_height(st,ctx.monitor) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -142,6 +146,47 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn quiet_center_preserves_panels_and_returns_for_codes() {
+        use smooth_core::config::CenterMode;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.,1080.);
+        let visible = |st:&State, ctx:&mut Ctx, grown| islands(st,&sh,ctx,grown).iter().any(|i|i.0==Island::Pill);
+        st.cfg.bar.center_mode = CenterMode::AutoHide;
+        assert!(!visible(&st,&mut ctx,None));
+        assert!(visible(&st,&mut ctx,Some((Island::Pill,(456.,700.)))));
+        st.cfg.bar.center_mode = CenterMode::Clock;
+        assert!(visible(&st,&mut ctx,None));
+        st.cfg.bar.center_mode = CenterMode::Notices;
+        assert!(!visible(&st,&mut ctx,None));
+        st.code=Some(crate::state::Code{monitor:ctx.monitor,digits:"123456".into(),from:"Test".into(),copied:false,
+            until:std::time::Instant::now()+std::time::Duration::from_secs(10)});
+        assert!(visible(&st,&mut ctx,None));
+        st.code=None;
+        assert!(!visible(&st,&mut ctx,None));
+    }
+    #[test]
+    fn secondary_handle_yields_to_alerts_and_home() {
+        use crate::state::{Pill, Code};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.,1080.);
+        st.cfg.bar.handle_primary=false;
+        st.music_displays = vec![("primary".into(),true,1),("secondary".into(),false,2)];
+        st.cfg.bar.center_mode = smooth_core::config::CenterMode::AutoHide;
+        assert_eq!(st.pill_on(1),Pill::Idle);
+        ctx.monitor=2;
+        assert_eq!(st.pill_on(2),Pill::Handle);
+        let bounds = |ctx:&mut Ctx, st:&State, grown| islands(st,&sh,ctx,grown).into_iter().find(|i|i.0==Island::Pill).unwrap().1;
+        let handle = bounds(&mut ctx,&st,None);
+        assert_eq!((handle.w,handle.h),(112.,32.));
+        assert!(handle.y > 1000.);
+        assert_eq!(bounds(&mut ctx,&st,Some((Island::Pill,(456.,700.)))).h,700.);
+        st.code=Some(Code{monitor:2,digits:"123456".into(),from:"Test".into(),copied:false,
+            until:std::time::Instant::now()+std::time::Duration::from_secs(10)});
+        assert_eq!(st.pill_on(2),Pill::Code);
+        st.code=None;
+        assert_eq!(st.pill_on(2),Pill::Handle);
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {

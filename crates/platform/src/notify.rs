@@ -27,31 +27,35 @@ pub struct Note {
     pub link: Option<String>,
     pub discord_args: Option<String>,
 }
+pub const WHATSAPP:&str="5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App";
 pub const DISCORD: &str = "com.squirrel.Discord.Discord";
 
 fn discord_args(sender: &str, xml: &str) -> Option<String> {
-    sender.eq_ignore_ascii_case(DISCORD).then(|| smooth_core::toast::foreground_args(xml)).flatten()
+    (sender.eq_ignore_ascii_case(DISCORD)||sender.eq_ignore_ascii_case(WHATSAPP)).then(|| smooth_core::toast::foreground_args(xml)).flatten()
 }
 
 #[test]
-fn only_discord_can_supply_discord_clicks() {
+fn only_registered_apps_can_supply_native_clicks() {
     let xml = "<toast launch='chat'/>";
     assert_eq!(discord_args(DISCORD, xml).as_deref(), Some("chat"));
+    assert_eq!(discord_args(WHATSAPP,xml).as_deref(),Some("chat"));
     assert_eq!(discord_args("browser", xml), None);
 }
 
 /// Use the same local handler as the Windows toast. No shell or URL parsing.
-pub fn open_discord(args: String) {
-    crate::util::thread("discord-click", move || {
+pub fn open_chat(whatsapp:bool,args: String) {
+    crate::util::thread("chat-click", move || {
         use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
         use windows::Win32::UI::Notifications::INotificationActivationCallback;
-        let clsid = GUID::from_u128(0x80756aee_2695_4667_b1e0_151aff3559b1);
+        let (app,clsid)=if whatsapp {
+            (WHATSAPP,GUID::from_u128(0xbebd6a5e_1b14_4a57_a195_c772d28b6d15))
+        } else {(DISCORD,GUID::from_u128(0x80756aee_2695_4667_b1e0_151aff3559b1))};
         let result = unsafe {
             CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
-                .and_then(|handler| handler.Activate(&HSTRING::from(DISCORD), &HSTRING::from(args), &[]))
+                .and_then(|handler| handler.Activate(&HSTRING::from(app), &HSTRING::from(args), &[]))
         };
         if result.is_err() {
-            crate::apps::launch(DISCORD, false);
+            crate::apps::launch(app, false);
         }
     });
 }

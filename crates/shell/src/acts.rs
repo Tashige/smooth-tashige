@@ -64,9 +64,19 @@ impl App {
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, false),
+            Act::Launch(id) => {
+                if self.st.cfg.bar.open_here && self.st.owner.values().any(|o|o==&id) {
+                    self.bring_here(&id, at.monitor);
+                } else {
+                    self.remember_click(&id,at.monitor);
+                    self.launch(id,false);
+                }
+            }
             Act::Admin(id) => self.launch(id, true),
-            Act::NewWindow(id) => self.launch(id, false),
+            Act::NewWindow(id) => {
+                self.remember_click(&id,at.monitor);
+                self.launch(id,false);
+            }
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
@@ -125,10 +135,16 @@ impl App {
                 }
             }
             Act::Window(h) => {
+                if matches!(self.panel(),Some(What::Windows(_))) {self.place_on_click(h,at.monitor);}
                 self.close(false);
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::EndResource(exe, instances) => {
+                let failed = instances.into_iter().filter(|&(pid,time)| !smooth_platform::stats::end_instance(&exe,pid,time)).count();
+                if failed > 0 { self.say("Algunos procesos ya cerraron o están protegidos", &self.st.app_name(&exe)); }
+                self.after(Tick::Stats, 200);
+            }
             Act::CloseResource(exe, windows) => {
                 // The ranking can reorder or a window can disappear while the menu is open.
                 for (h, pid) in windows {
@@ -263,13 +279,21 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::WhatsAppOpen(id,args) => {
+                if self.st.notes.iter().any(|n|n.id==id && n.aumid.eq_ignore_ascii_case(notify::WHATSAPP) && n.discord_args.as_ref()==Some(&args)) {
+                    self.dismiss(id);
+                }
+                self.expect();
+                self.close(false);
+                notify::open_chat(true,args);
+            }
             Act::DiscordOpen(id, args) => {
                 if self.st.notes.iter().find(|n| n.id == id).is_some_and(|n| n.discord_args.as_ref() == Some(&args)) {
                     self.dismiss(id);
                 }
                 self.expect();
                 self.close(false);
-                notify::open_discord(args);
+                notify::open_chat(false,args);
             }
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or_else(|| self.st.toast.as_ref().filter(|t| t.note.id == id).map(|t| &t.note)).cloned();
@@ -286,6 +310,23 @@ impl App {
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
+            }
+            Act::CollapseBar => {
+                self.close(false);
+                if self.st.collapsed.contains(&at.monitor) {self.st.collapsed.retain(|m|*m!=at.monitor);}
+                else {self.st.collapsed.push(at.monitor);}
+                self.reserve();
+                self.aside();
+                self.dirty |= topic::ALL;
+            }
+            Act::NoticeDetails => {
+                self.st.notice_details ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::LocalNotice => {
+                if let Some(g)=&self.to.local_notice {
+                    let _=g.send(if matches!(self.st.local_notice,Some((_,true))) {"forget"}else{"connect"});
+                }
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
@@ -559,7 +600,11 @@ impl App {
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
-        let w = self.windows_of(id, monitor);
+        let w = self.st.click_windows(id,monitor);
+        if self.st.cfg.bar.open_here && w.first().is_some_and(|h|self.st.wins.iter().any(|v|v.hwnd==*h && v.monitor!=monitor)) {
+            return self.bring_here(id,monitor);
+        }
+        if w.is_empty() {self.remember_click(id,monitor);}
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
@@ -594,6 +639,13 @@ impl App {
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
+    }
+    fn bring_here(&mut self,id:&str,monitor:isize){
+        let Some(&h)=self.st.click_windows(id,monitor).first() else {return};
+        self.close(false);
+        self.place_on_click(h,monitor);
+        self.poke(id,Poke::Hop(STEP));
+        wins::activate(h);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
@@ -660,7 +712,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::SettingsSearch | Field::Search | Field::Filter | Field::Clips => {}
             Field::AlarmName | Field::AlarmTime | Field::AlarmLead => {
                 if let Err(e)=self.create_alarm() {
                     self.st.alarm_error=e.into();

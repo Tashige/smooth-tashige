@@ -59,6 +59,32 @@ fn latest(first: Cmd, rx: &Receiver<Cmd>, kept: &mut Option<Cmd>) -> Cmd {
     next
 }
 
+// Only inspect the local Spotify window. Never fall back to its playback timeline.
+fn spotify_slider(handle:&str,set:Option<f32>)->Option<f32>{
+    use windows::Win32::{System::{Com::{CoCreateInstance,CLSCTX_INPROC_SERVER},Variant::VARIANT},UI::Accessibility::*};
+    let h=crate::util::hwnd(handle.parse().ok()?);
+    let pid=crate::wins::pid(h);
+    if !crate::audio::is_spotify(&crate::util::process_path(pid)?) {return None}
+    unsafe {
+        let ui:IUIAutomation=CoCreateInstance(&CUIAutomation,None,CLSCTX_INPROC_SERVER).ok()?;
+        let root=ui.ElementFromHandle(h).ok()?;
+        let condition=ui.CreatePropertyCondition(UIA_ControlTypePropertyId,&VARIANT::from(UIA_SliderControlTypeId.0)).ok()?;
+        let sliders=root.FindAll(TreeScope_Subtree,&condition).ok()?;
+        for i in 0..sliders.Length().ok()? {
+            let item=sliders.GetElement(i).ok()?;
+            let name=format!("{} {}",item.CurrentName().unwrap_or_default(),item.CurrentAutomationId().unwrap_or_default()).to_lowercase();
+            if !["volume","volumen","lautstärke","音量","볼륨","громкость"].iter().any(|v|name.contains(v)){continue}
+            let range=item.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId).ok()?;
+            let low=range.CurrentMinimum().ok()?;
+            let span=range.CurrentMaximum().ok()?-low;
+            if !span.is_finite() || span<=0. || range.CurrentIsReadOnly().ok()?.as_bool(){return None}
+            if let Some(v)=set {range.SetValue(low+span*v.clamp(0.,1.) as f64).ok()?;}
+            return Some(((range.CurrentValue().ok()?-low)/span).clamp(0.,1.) as f32)
+        }
+    }
+    None
+}
+
 /// Reports the volume while it is watched, and `None` when Spotifast does not say.
 pub fn start(post: Post<Option<f32>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
@@ -76,6 +102,7 @@ pub fn start(post: Post<Option<f32>>) -> Sender<Cmd> {
                     Cmd::Watch(p) => exe = p,
                     Cmd::Volume(v) => {
                         if let Some(p) = &exe {
+                            if let Some(h)=p.strip_prefix("spotify-window:"){spotify_slider(h,Some(v));continue}
                             let _ = ask(p, &["volume", &((v.clamp(0.0, 1.0) * 100.0).round() as u8).to_string()]);
                         }
                         // It needs a moment before it tells the new one.
@@ -86,7 +113,7 @@ pub fn start(post: Post<Option<f32>>) -> Sender<Cmd> {
                 Err(_) => break,
             }
             if let (Some(p), None) = (&exe, &kept) {
-                let now = ask(p, &["now-playing", "--raw"]).as_deref().and_then(volume);
+                let now = if let Some(h)=p.strip_prefix("spotify-window:"){spotify_slider(h,None)}else{ask(p, &["now-playing", "--raw"]).as_deref().and_then(volume)};
                 // Something was asked for in the meantime, so this may be out of date.
                 kept = rx.try_recv().ok();
                 if kept.is_none() {

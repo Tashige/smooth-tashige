@@ -16,6 +16,17 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(CenterMode { Greeting, Clock, AutoHide, Notices });
+impl CenterMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Greeting => if crate::i18n::language_code()=="es" {"Saludo"}else{"Greeting"},
+            Self::Clock => if crate::i18n::language_code()=="es" {"Reloj"}else{"Clock"},
+            Self::AutoHide => if crate::i18n::language_code()=="es" {"Ocultar en reposo"}else{"Hide when idle"},
+            Self::Notices => if crate::i18n::language_code()=="es" {"Solo avisos"}else{"Notifications only"},
+        }
+    }
+}
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -198,6 +209,13 @@ pub struct Bar {
     pub above_fullscreen: bool,
     /// Keep the music pill alone visible when the rest of the bar is hidden.
     pub pin_music: bool,
+    pub center_mode: CenterMode,
+    pub open_here: bool,
+    pub handle_dark: bool,
+    pub handle_primary: bool,
+    pub dodge_music: bool,
+    pub bare_bar: bool,
+    pub glass_widgets: bool,
     /// Windows display name, or the primary display when not explicitly selected.
     pub music_display: Option<String>,
     /// The pill can be dragged anywhere while something is full screen.
@@ -296,6 +314,8 @@ pub struct Alerts {
     pub whatsapp_preview: bool,
     pub island_only: bool,
     pub codes: bool,
+    pub cursor_alerts: bool,
+    pub private_mail: bool,
     pub seconds: u32,
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
@@ -386,6 +406,13 @@ impl Default for Bar {
             reserve_space: true,
             above_fullscreen: false,
             pin_music: false,
+            center_mode: CenterMode::Greeting,
+            open_here: false,
+            handle_dark: false,
+            handle_primary: true,
+            dodge_music: false,
+            bare_bar: false,
+            glass_widgets: false,
             music_display: None,
             move_pill: true,
             pill_at: None,
@@ -420,7 +447,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, whatsapp_preview: false, island_only: false, codes: false, seconds: 6, agents: Agents::Off, shots: false, muted: vec![], from_the_start: true }
+        Self { do_not_disturb: false, in_pill: true, whatsapp_preview: false, island_only: false, codes: false, private_mail: false, cursor_alerts: true, seconds: 6, agents: Agents::Off, shots: false, muted: vec![], from_the_start: true }
     }
 }
 impl Default for Games {

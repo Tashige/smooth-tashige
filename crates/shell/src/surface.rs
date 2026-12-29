@@ -789,6 +789,46 @@ pub struct Surface {
     pub rect: Rect,
 }
 
+// (visible, minimal). Panels always recover their full glass when an island expands.
+fn surface_background(cx: &Cx, what: &What) -> (bool, bool) {
+    if matches!(what, What::Island(smooth_core::config::Island::Pill))
+        && cx.st.pill_on(cx.ctx.monitor) == crate::state::Pill::Handle
+    {
+        return (false, false);
+    }
+    show_background(&cx.st.cfg.bar, what)
+}
+fn show_background(bar: &smooth_core::config::Bar, what: &What) -> (bool, bool) {
+    use smooth_core::config::Island;
+    match what {
+        What::Island(Island::Pill) => (true, false),
+        What::Island(Island::Apps) => (!bar.bare_bar, false),
+        What::Island(Island::Tray) => (true,bar.bare_bar),
+        What::Island(_) if bar.bare_bar => (bar.glass_widgets, bar.glass_widgets),
+        _ => (true, false),
+    }
+}
+
+#[test]
+fn bare_bar_keeps_island_and_panel_glass() {
+    use smooth_core::config::Island;
+    for &i in Island::ALL {
+        let mut bar = smooth_core::config::Config::default().bar;
+        assert_eq!(show_background(&bar, &What::Island(i)), (true, false));
+        bar.bare_bar = true;
+        assert_eq!(show_background(&bar, &What::Island(i)), (matches!(i,Island::Pill|Island::Tray), i==Island::Tray));
+        bar.glass_widgets = true;
+        let expected = match i {
+            Island::Pill => (true,false),
+            Island::Apps => (false,false),
+            _ => (true,true),
+        };
+        assert_eq!(show_background(&bar, &What::Island(i)), expected);
+        assert_eq!(show_background(&bar, &What::Home), (true,false));
+        assert_eq!(show_background(&bar, &What::Start), (true,false));
+    }
+}
+
 impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
@@ -797,8 +837,9 @@ impl Surface {
             glass.over()?;
         }
         glass.style(style, &cx.st.pal)?;
+        glass.background(surface_background(cx, what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key_on(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -809,7 +850,7 @@ impl Surface {
     /// Refresh pixels only. Report changes to the lyric label for accessibility.
     pub fn music_frame(&mut self,cx:&Cx)->Result<Option<bool>> {
         if self.what!=What::Island(smooth_core::config::Island::Pill)
-            || views::change(&self.key,&views::key(cx.st,&self.what))!=views::Change::InPlace {
+            || views::change(&self.key,&views::key_on(cx.st,&self.what,cx.ctx.monitor))!=views::Change::InPlace {
             return Ok(None);
         }
         let old=self.page.out.spots.first().map(|s|s.label.clone());
@@ -819,7 +860,8 @@ impl Surface {
 
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
-        let key = views::key(cx.st, what);
+        self.glass.background(surface_background(cx, what))?;
+        let key = views::key_on(cx.st, what, cx.ctx.monitor);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
@@ -869,6 +911,7 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
+        self.glass.background(surface_background(cx, &self.what))?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
