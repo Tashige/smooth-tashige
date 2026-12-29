@@ -36,8 +36,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     HandleHold,
+    BarSpace(isize),
+    PlayerFocus,
     MusicFrame,
     StartCheck,
+    StartVisible,
     /// See whether the floating pill is being reached for.
     Reach,
     Minute,
@@ -102,12 +105,26 @@ struct TrayMenu {
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
-const CODE: Duration = Duration::from_secs(45);
+pub(crate) const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 /// The Start menu of Windows can be late, more so on a slow computer. When to look for it after Win was pressed, each after the one before.
 pub const START_CHECKS: [u64; 8] = [35, 65, 100, 180, 300, 500, 750, 900];
 /// A Start menu that comes this long after Win belongs to that press.
 const START_LATE: Duration = Duration::from_millis(3000);
+
+// Elevated games can consume the key event while Windows still opens Start.
+// A verified foreground Start host is enough evidence even in game mode.
+fn recover_start(asked: Option<bool>, in_front: bool) -> Option<bool> {
+    asked.or_else(|| in_front.then_some(true))
+}
+
+#[test]
+fn missed_win_in_game_recovers_only_native_start() {
+    assert_eq!(recover_start(None, true), Some(true));
+    assert_eq!(recover_start(None, false), None);
+    assert_eq!(recover_start(Some(false), true), Some(false));
+    assert_eq!(recover_start(Some(true), false), Some(true));
+}
 const LOOK: u64 = 120_000;
 
 /// What must be written to disk.
@@ -212,6 +229,7 @@ pub struct App {
     /// When Win was pressed last, and whether our Start was to be open after it.
     pub start_asked: Option<(Instant, bool)>,
     pub start_checks: usize,
+    pub volume_touch: Option<Instant>,
     /// When the Start menu of Windows was replaced lately.
     start_fights: Vec<Instant>,
     active: bool,
@@ -335,6 +353,7 @@ impl App {
             before: 0,
             start_asked: None,
             start_checks: 0,
+            volume_touch: None,
             start_fights: vec![],
             passing: None,
             active: false,
@@ -637,6 +656,7 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::StartVisible => self.instead_of_start(),
             Tick::StartCheck => {
                 if self.start_asked.is_none_or(|(at, _)| at.elapsed() >= START_LATE) { return; }
                 self.instead_of_start();
@@ -645,7 +665,33 @@ impl App {
                     self.after(Tick::StartCheck, *ms);
                 }
             }
+            Tick::BarSpace(id) => {
+                let c=&self.st.cfg;
+                let reserve=c.bar.reserve_space && c.bar.hide==Hide::Never && c.general.replace_taskbar && !self.run.trial && !self.st.collapsed.contains(&id);
+                if let Some(s)=self.screens.iter_mut().find(|s|s.m.id==id) {s.reserve(&self.st,reserve);}
+            }
             Tick::HandleHold => self.hold_handle(),
+            Tick::PlayerFocus => {
+                if self.panel()!=Some(&What::Home) || self.active || self.run.hands_off {return}
+                if matches!(self.grab,crate::input::Grab::Slide(..)) {
+                    self.after(Tick::PlayerFocus,120);
+                    return;
+                }
+                let front=wins::foreground();
+                if self.screens.iter().any(|s|s.input==front) {return}
+                let (x,y)=self.pointer();
+                let monitor=self.shown.panel.as_ref().unwrap().monitor;
+                if let Some(s)=self.screen(monitor) {
+                    let (px,py)=s.desktop_point(x,y);
+                    let slider=s.hit(&self.st,px,py).and_then(|(slot,p)|s.spot(slot,p?))
+                        .is_some_and(|(b,_)|matches!(b.act,Act::Slide(Slide::Spotifast|Slide::App(_)|Slide::Volume)));
+                    if slider && self.st.wins.iter().any(|w|w.hwnd==front && audio::is_spotify(&w.exe)) {
+                        win::focus(s.input);
+                        return;
+                    }
+                }
+                self.close(false);
+            }
             Tick::Reach => self.reach(),
             Tick::MusicFrame => self.dirty |= topic::MUSIC_FRAME,
             Tick::Minute => {
@@ -868,6 +914,10 @@ impl App {
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
                 if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                    if self.panel()==Some(&What::Home) && self.volume_touch.is_some_and(|v|v.elapsed()<Duration::from_millis(450)) {
+                        self.after(Tick::PlayerFocus,120);
+                        return;
+                    }
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
@@ -942,6 +992,7 @@ impl App {
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::TestAlert) => self.say("Smooth · Test","Move the pointer to another display"),
             Ev::Call(Call::Lyrics) => {
                 if self.st.cfg.home.media && self.st.track.is_some() {
                     self.st.lyrics.expanded = true;
@@ -1184,6 +1235,14 @@ impl App {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
                     self.instead_of_bubble();
+                }
+            }
+            Msg::Windows(wins::Change::StartVisible) => {
+                // A mouse macro may open Start without sending a Win keystroke.
+                // Check again once the shell has finished changing foreground.
+                if !self.run.trial && self.st.cfg.general.win_key {
+                    self.instead_of_start();
+                    self.after(Tick::StartVisible,100);
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
@@ -1520,11 +1579,19 @@ impl App {
             return;
         }
         let asked = self.start_asked.filter(|a| a.0.elapsed() < START_LATE).map(|a| a.1);
-        if self.game && asked.is_none() { return; }
         let in_front = wins::native_start_in_front();
-        if asked.is_some() {
-            wins::dismiss_native_start();
+        let Some(open) = recover_start(asked, in_front) else { return };
+        if asked.is_none() {
+            // The first foreground event may precede the visible CoreWindow.
+            // Give this recovery the same bounded retries as a normal Win press.
+            self.start_asked = Some((Instant::now(), open));
+            self.start_checks = 0;
+            self.after(Tick::StartCheck, START_CHECKS[0]);
         }
+        let overlapping=self.panel()==Some(&What::Start) && self.start_asked.is_some_and(|(at,show)| {
+            show && at.elapsed()>=Duration::from_millis(180) && at.elapsed()<START_LATE
+        });
+        wins::dismiss_native_start(overlapping);
         // If only a stale surface remains, leave focus and the current panel alone.
         if !in_front { return; }
         // Never a tug of war: if it keeps coming back, it stays.
@@ -1535,7 +1602,7 @@ impl App {
         }
         self.start_fights.push(now);
         let last = self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd);
-        if asked.unwrap_or(true) {
+        if open {
             let before = Some(self.before).filter(|b| *b != 0).or(last).unwrap_or(0);
             // Already displayed: keep its monitor, search text and selection.
             if let Some(panel) = self.shown.panel.as_ref().filter(|p| p.what == What::Start && !self.soft) {
@@ -1719,6 +1786,7 @@ impl App {
         // Start takes focus from the game. Keep checking the window it will return to.
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let front_screen=wins::fullscreen(front);
+        keys::FULLSCREEN_FRONT.store(front_screen.is_some(),Relaxed);
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
@@ -1776,6 +1844,11 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        // Resolve the destination before deciding which fullscreen overlay must wake.
+        if self.st.cfg.alerts.cursor_alerts && (self.st.toast.is_some() || self.st.code.is_some()) {
+            let (x,y)=self.pointer();
+            self.route_alerts(x,y);
+        }
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let current_pill = self.st.pill_on(id);
@@ -1824,6 +1897,12 @@ impl App {
         }
         self.reach();
     }
+    fn route_alerts(&mut self,x:i32,y:i32){
+        let m=util::monitor_at(x,y);
+        if self.screens.iter().any(|s|s.m.id==m) && self.st.follow_alerts(m) {
+            self.dirty|=topic::NOTES|topic::PILL;
+        }
+    }
     /// Clicks go through the pill above a full screen, until Ctrl is held with the pointer on it.
     fn reach(&mut self) {
         // What is pressed or dragged stays in hand.
@@ -1833,11 +1912,8 @@ impl App {
         let at = self.pointer();
         let now=Instant::now();
         let alerts=self.st.cfg.alerts.cursor_alerts && (self.st.toast.as_ref().is_some_and(|t|t.until>now) || self.st.code.as_ref().is_some_and(|c|c.until>now));
-        if alerts && !busy {
-            let m=util::monitor_at(at.0,at.1);
-            if self.screens.iter().any(|s|s.m.id==m) {
-                if self.st.follow_alerts(m) {self.dirty|=topic::NOTES|topic::PILL;}
-            }
+        if alerts {
+            self.route_alerts(at.0,at.1);
         }
         let mut any = alerts;
         let mut left = vec![];
@@ -1872,7 +1948,7 @@ impl App {
             self.point(n, None);
         }
         if any {
-            self.after(Tick::Reach, 80);
+            self.after(Tick::Reach, if alerts {32}else{80});
         }
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
@@ -2104,6 +2180,8 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.volume_touch=None;
+        self.cancel(Tick::PlayerFocus);
         self.st.notice_details = false;
         self.st.drafts.remove(&Field::SettingsSearch);
         self.clear_tray_menu();
@@ -2187,6 +2265,12 @@ impl App {
             return;
         }
         match e {
+            notify::Event::DiscordSignal => {
+                if !self.st.cfg.alerts.muted.iter().any(|s|s.eq_ignore_ascii_case(notify::DISCORD)) {
+                    self.toast(notify::Note{id:0,app:"Discord".into(),aumid:notify::DISCORD.into(),
+                        title:"Discord".into(),body:if smooth_core::i18n::language_code()=="es" {"Nueva notificación"}else{"New notification"}.into(),at:util::now(),face:None,link:None,discord_args:None});
+                }
+            }
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(mut v, new) => {
                 if !self.st.cfg.alerts.whatsapp_preview {
@@ -2220,7 +2304,8 @@ impl App {
         let text = format!("{}\n{}", n.title, n.body);
         let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
         self.said = (text, Instant::now());
-        if again || self.told_by_shot(&n.aumid) {
+        let native_chat=n.aumid.eq_ignore_ascii_case(notify::DISCORD) || n.aumid.eq_ignore_ascii_case(notify::WHATSAPP);
+        if (again && !native_chat) || self.told_by_shot(&n.aumid) {
             return;
         }
         // The agents of T3 Code are told about by `agents`, which knows the thread.
@@ -2228,7 +2313,7 @@ impl App {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-        if self.st.cfg.alerts.codes && !n.whatsapp() {
+        if self.st.cfg.alerts.codes && !n.whatsapp() && !n.aumid.eq_ignore_ascii_case(notify::DISCORD) {
             if let Some(d) = smooth_core::codes::find(&self.said.0) {
                 let from = n.app.clone();
                 // Offer the code transiently. Never add it automatically to Stash.

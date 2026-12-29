@@ -68,6 +68,7 @@ fn main() {
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),
+        "--test-alert" => { let _=win::call(win::Call::TestAlert); }
         "--lyrics" => { let _ = win::call(win::Call::Lyrics); }
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.

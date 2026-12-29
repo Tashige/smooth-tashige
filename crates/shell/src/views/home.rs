@@ -234,15 +234,17 @@ fn volume(ui: &mut Ui, mut r: Rect, tint: smooth_core::color::Color) {
     let (st, c) = (ui.st, ui.c);
     let (level, muted, name, mute, slide) = match (st.spotifast_volume(), st.player_session()) {
         (Some(v), _) => (v, v <= 0.0, if st.spotify_player() {"Spotify"}else{"Spotifast"}.to_string(), Act::MuteSpotifast, Slide::Spotifast),
-        (_, None) if st.spotify_player() => {
-            ui.text("Spotify · Esperando audio",r,12.0,500,c.dim);
+        (None, _) if st.spotify_player() => {
+            ui.text("Spotify slider unavailable",r.cut_left(190.),12.,500,c.dim);
+            ui.text("Windows mixer",r,12.,600,tint);
+            ui.spot(r,"Windows mixer",6.,Act::Open(What::Quick(Quick::Sound)));
             return;
         }
-        (_, Some(s)) => (s.volume, s.muted, if st.spotify_player() {"Spotify".to_owned()} else {st.app_name(&s.exe)}, Act::MuteApp(s.exe.clone(), !s.muted), Slide::App(s.exe.clone())),
+        (_, Some(s)) => (s.volume, s.muted, st.app_name(&s.exe), Act::MuteApp(s.exe.clone(), !s.muted), Slide::App(s.exe.clone())),
         _ => (st.sound.volume, st.sound.muted, String::new(), Act::Mute, Slide::Volume),
     };
     let v = if muted { 0.0 } else { level.clamp(0.0, 1.0) };
-    if st.spotify_player() {let direct=st.spotifast_volume().is_some();ui.text(if direct {"Spotify"}else{"Spotify · Windows"},r.cut_left(if direct {49.}else{106.}),11.5,600,c.dim);}
+    if st.spotify_player() {ui.text("Spotify",r.cut_left(55.),11.5,600,c.dim);}
     let icon = r.cut_left(24.0);
     ui.p.icon(glyph_of(level, muted), icon, 14.0, c.dim);
     let s = ui.spot(icon, if muted { tr("Unmute") } else { tr("Mute") }, 8.0, mute);
@@ -251,7 +253,7 @@ fn volume(ui: &mut Ui, mut r: Rect, tint: smooth_core::color::Color) {
     ui.right(&smooth_core::i18n::percent((v * 100.0).round() as u8), r.cut_right(40.0), 11.5, 400, c.dim);
     r.cut_left(10.0);
     r.cut_right(4.0);
-    let line = r.center(r.w, 16.0);
+    let line = r.center(r.w, 26.0);
     let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
     ui.p.fill(bar, 2.0, c.track);
     ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);

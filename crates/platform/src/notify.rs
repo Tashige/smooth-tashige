@@ -82,6 +82,7 @@ pub enum Event {
     Denied,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
+    DiscordSignal,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
@@ -165,6 +166,76 @@ fn ask(n: &UserNotification) -> Result<Note> {
 /// the same ones back, so they would reappear. We remember the ids the user got rid of and leave them out
 /// until Windows drops them for good. `present` are the ids it lists now; `cleared` means the user just
 /// cleared everything.
+fn discord_stamp()->Option<u64>{
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    let bytes=crate::util::reg_bytes(HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\com.squirrel.Discord.Discord",
+        "LastNotificationAddedTime")?;
+    Some(u64::from_le_bytes(bytes.try_into().ok()?))
+}
+
+#[derive(Default)]
+struct DiscordPulse {
+    stamp:Option<u64>,
+    pending:Option<std::time::Instant>,
+    delivered:Option<std::time::Instant>,
+}
+impl DiscordPulse {
+    fn poll(&mut self,stamp:Option<u64>,now:std::time::Instant){
+        if let Some(v)=stamp {
+            if self.stamp!=Some(v) && self.delivered.is_none_or(|t|now.duration_since(t)>Duration::from_millis(600)){
+                self.pending=Some(now);
+            }
+            self.stamp=Some(v);
+        }
+    }
+    fn fallback(&mut self,delivered:bool,now:std::time::Instant)->bool {
+        if delivered {self.pending=None;self.delivered=Some(now);}
+        if self.pending.is_some_and(|t|now.duration_since(t)>=Duration::from_millis(900)) {
+            let t=self.pending.take().unwrap();
+            return now.duration_since(t)<Duration::from_secs(5)
+        }
+        false
+    }
+}
+#[test]
+fn discord_fallback_is_once_and_only_when_the_toast_was_missed(){
+    let t=std::time::Instant::now();
+    let mut p=DiscordPulse{stamp:Some(1),..Default::default()};
+    p.poll(Some(1),t);
+    assert!(!p.fallback(false,t));
+    p.poll(Some(2),t);
+    assert!(!p.fallback(true,t));
+    let later=t+Duration::from_secs(1);
+    assert!(!p.fallback(false,later));
+    p.poll(Some(3),later);
+    assert!(!p.fallback(false,later));
+    assert!(p.fallback(false,later+Duration::from_secs(1)));
+    assert!(!p.fallback(false,later+Duration::from_secs(2)));
+}
+
+fn is_new(n:&Note, last:&[Note])->bool {
+    let Some(old)=last.iter().find(|v|v.id==n.id) else{return true};
+    // Discord can update a toast in place. Metadata enrichment is not another message.
+    n.at>old.at || (n.at==old.at && n.aumid==old.aumid &&
+        (n.aumid.eq_ignore_ascii_case(DISCORD)||n.aumid.eq_ignore_ascii_case(WHATSAPP)) &&
+        (n.title!=old.title || n.body!=old.body))
+}
+
+#[test]
+fn same_id_new_chat_and_metadata_refresh(){
+    let note=Note{id:9,app:String::new(),aumid:DISCORD.into(),title:"Test".into(),body:"First".into(),at:12,face:None,link:None,discord_args:None};
+    let mut next=note.clone();
+    let before=std::slice::from_ref(&note);
+    next.discord_args=Some("chat".into());
+    assert!(!is_new(&next,before));
+    next.body="Second".into();
+    assert!(is_new(&next,before));
+    next.body=note.body.clone();
+    next.at+=1;
+    assert!(is_new(&next,before));
+}
+
 fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
     if cleared {
         gone.extend(present.iter().copied());
@@ -183,26 +254,27 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         }
         let mut last: Vec<Note> = vec![];
         // What there was at the last look, words or not.
-        let (mut looked, mut late): (HashSet<u32>, u32) = (HashSet::new(), 0);
+        let mut late=0u32;
         let mut seen: Option<HashSet<u32>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
         // Still to be done, if the look right after it fails.
-        let (mut cleared, mut forced) = (false, false);
+        let mut cleared = false;
         let mut looks = Looks::default();
+        let mut pulse=DiscordPulse{stamp:discord_stamp(),..Default::default()};
+        let mut first=true;
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(if std::mem::take(&mut first) { Duration::ZERO } else {Duration::from_millis(500)}) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
-                    forced = true;
                     looks.again();
                 }
                 Ok(Cmd::Clear) => {
                     let _ = l.ClearNotifications();
-                    (cleared, forced) = (true, true);
+                    cleared = true;
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),
@@ -210,10 +282,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 Err(_) => break,
             }
             // Before the look: what is written during it counts for the next one.
+            pulse.poll(discord_stamp(),std::time::Instant::now());
+            if pulse.pending.is_some(){looks.again();}
             if !looks.due(stamp()) {
                 continue;
             }
             if !allowed(l.GetAccessStatus()) {
+                pulse.pending=None;
                 looks.again();
                 continue;
             }
@@ -224,9 +299,6 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
             still_gone(&mut gone, &ids, cleared);
             cleared = false;
-            if !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
-                continue;
-            }
             let mut now = match read(&ids, &last) {
                 Some(v) => v,
                 None if late < 5 => {
@@ -238,20 +310,18 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
-            looked.clear();
-            if late == 0 {
-                looked.extend(ids);
-            } else {
-                looks.again();
-            }
-            forced = false;
+            if late!=0 {looks.again();}
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             // Leave out the ones the user got rid of, so a closed panel stays cleared.
             now.retain(|n| !gone.contains(&n.id));
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
             let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
             // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
+            let new = if seen.is_some() {
+                now.iter().filter(|n|is_new(n,&last)).map(|n|n.id).collect()
+            } else {vec![]};
+            let delivered=now.iter().any(|n|new.contains(&n.id) && n.aumid.eq_ignore_ascii_case(DISCORD));
+            if pulse.fallback(delivered,std::time::Instant::now()) {post(Event::DiscordSignal);}
             seen = Some(ids);
             if now != last {
                 last = now.clone();
@@ -265,6 +335,23 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "checks only permission and counts on the local desktop"]
+    fn discord_delivery_status() {
+        let l=UserNotificationListener::Current().unwrap();
+        let allowed=l.GetAccessStatus().unwrap()==UserNotificationListenerAccessStatus::Allowed;
+        println!("Notification access allowed={allowed}");
+        if !allowed {return}
+        let list=l.GetNotificationsAsync(NotificationKinds::Toast).unwrap().join().unwrap();
+        let db=Db::open(&database().unwrap()).unwrap();
+        let mut discord=0;
+        for n in &list {
+            let rows=db.rows(c"SELECT 1 FROM Notification n JOIN NotificationHandler h ON h.RecordId=n.HandlerId WHERE n.Id=?1 AND lower(h.PrimaryId)='com.squirrel.discord.discord'",n.Id().unwrap() as i64).unwrap();
+            discord+=usize::from(!rows.is_empty());
+        }
+        println!("Visible to listener: {} total, {discord} Discord",list.Size().unwrap());
+    }
 
     #[test]
     fn cleared_notifications_stay_gone_until_windows_drops_them() {

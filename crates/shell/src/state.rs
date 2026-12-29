@@ -165,6 +165,9 @@ impl Act {
     pub fn notification(n: &os::notify::Note) -> Self {
         if n.aumid.eq_ignore_ascii_case(os::notify::WHATSAPP) {
             if let Some(args)=&n.discord_args {return Self::WhatsAppOpen(n.id,args.clone());}
+            if let Some(url)=n.link.as_ref().filter(|s|s.starts_with("whatsapp://") || s.starts_with("https://web.whatsapp.com/") || s.starts_with("https://wa.me/")) {
+                return Self::WhatsAppLink(n.id,url.clone());
+            }
         }
         if n.aumid.eq_ignore_ascii_case(os::notify::DISCORD) {
             if let Some(args) = &n.discord_args {
@@ -185,6 +188,11 @@ fn discord_click_keeps_original_chat_after_replacement() {
     assert!(matches!(Act::notification(&n), Act::DiscordOpen(7, a) if a == "second"));
     n.discord_args = None;
     assert!(matches!(Act::notification(&n), Act::NoteOpen(7)));
+    n.aumid=os::notify::WHATSAPP.into();
+    n.link=Some("whatsapp://send?phone=1".into());
+    let click=Act::notification(&n);
+    n.link=Some("whatsapp://send?phone=2".into());
+    assert!(matches!(click,Act::WhatsAppLink(7,url) if url.ends_with("=1")));
 }
 
 /// What happens when something is clicked.
@@ -239,6 +247,7 @@ pub enum Act {
     TodoDelete(usize),
     NoteOpen(u32),
     WhatsAppOpen(u32,String),
+    WhatsAppLink(u32,String),
     DiscordOpen(u32, String),
     /// Show a thread of T3 Code.
     Agent(String),
@@ -756,6 +765,12 @@ impl State {
         let media = self.track.as_ref().filter(|t| !self.cfg.home.music_only_island || os::media::island_player(&t.app));
         let toast = self.toast.as_ref().filter(|t| on_screen(t.monitor)).map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
+        // An older private code can remain available for copying after a newer chat alert.
+        if let (Some(end),Some(code))=(toast,self.code.as_ref().filter(|c|c.until>now && on_screen(c.monitor))) {
+            if end + crate::app::CODE > code.until + std::time::Duration::from_secs(self.cfg.alerts.seconds as u64) {
+                return Pill::Toast;
+            }
+        }
         if self.cfg.bar.center_mode == smooth_core::config::CenterMode::Notices {
             return if self.code.as_ref().is_some_and(|c| c.until > now && on_screen(c.monitor)) { Pill::Code }
                 else if toast.is_some() { Pill::Toast } else { Pill::Idle };
@@ -867,6 +882,10 @@ mod tests {
         assert_eq!(st.pill_on(1), Pill::Toast);
         assert_eq!(st.pill_on(2), Pill::Media);
         let expiry=st.toast.as_ref().unwrap().until;
+        st.code=Some(Code {monitor:1,digits:"123456".into(),from:"Test".into(),copied:false,
+            until:Instant::now()+crate::app::CODE-std::time::Duration::from_secs(12)});
+        assert_eq!(st.pill_on(1),Pill::Toast);
+        st.code=None;
         st.collapsed.push(2);
         assert_eq!(st.pill_on(2),Pill::Handle);
         assert!(st.follow_alerts(2));

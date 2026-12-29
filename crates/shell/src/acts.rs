@@ -279,6 +279,12 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::WhatsAppLink(id,url) => {
+                if self.st.notes.iter().any(|n|n.id==id && n.aumid.eq_ignore_ascii_case(notify::WHATSAPP) && n.link.as_ref()==Some(&url)) {
+                    self.dismiss(id);
+                }
+                self.act(Act::Url(url),at);
+            }
             Act::WhatsAppOpen(id,args) => {
                 if self.st.notes.iter().any(|n|n.id==id && n.aumid.eq_ignore_ascii_case(notify::WHATSAPP) && n.discord_args.as_ref()==Some(&args)) {
                     self.dismiss(id);
@@ -315,9 +321,12 @@ impl App {
                 self.close(false);
                 if self.st.collapsed.contains(&at.monitor) {self.st.collapsed.retain(|m|*m!=at.monitor);}
                 else {self.st.collapsed.push(at.monitor);}
-                self.reserve();
-                self.aside();
-                self.dirty |= topic::ALL;
+                // Let the outgoing animation finish before changing Explorer's work area.
+                // Only the selected monitor needs a reservation change.
+                let hiding=self.st.collapsed.contains(&at.monitor);
+                let delay=if hiding {self.motion.popover().as_millis() as u64+35} else {0};
+                self.later(crate::app::Tick::BarSpace(at.monitor),delay);
+                self.dirty |= topic::PILL | topic::VIEW;
             }
             Act::NoticeDetails => {
                 self.st.notice_details ^= true;

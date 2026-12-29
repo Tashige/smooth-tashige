@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.14
+
+### Ventanas y barra
+
+- Mantén Alt tras pulsar Alt+Tab y arrastra una miniatura para colocar la ventana en el mismo monitor o en otro. Esc cancela el movimiento.
+- Al pulsar la línea de la isla, Smooth ajusta el espacio del monitor elegido para reducir los destellos de la barra de Windows.
+- Mejor detección del botón de Inicio del mouse en pantalla completa y corrección para cuando aparecen los dos menús a la vez.
+
+### Avisos y música
+
+- Los avisos siguen al cursor entre pantallas sin reiniciar el tiempo. Un mensaje nuevo puede aparecer aunque haya un código anterior.
+- Discord detecta mensajes que reemplazan un aviso. Si Windows solo conserva la señal de llegada, la isla muestra un aviso genérico.
+- WhatsApp conserva el enlace original del chat cuando viene incluido en la notificación.
+- Más espacio en el mezclador y mejoras al arrastrar el volumen. Si Spotify no ofrece su control interno, el mezclador de Windows se abre por separado.
+
 ## 0.7.13
 
 ### Nuevo

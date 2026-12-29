@@ -51,7 +51,7 @@ fn brightness_never_controls_a_different_screen() {
 }
 
 fn mixer_extra(st:&State,ctx:Ctx)->f32 {
-    if st.mixer {(session_height(st)-112.).clamp(0.,(ctx.h-740.).clamp(0.,280.))}else{0.}
+    if st.mixer {(session_height(st)-112.).clamp(0.,(ctx.h-680.).clamp(0.,336.))}else{0.}
 }
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
@@ -63,7 +63,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Accessories => (128.0 + 80.0 * accessory_count(st).max(1) as f32).min(528.0),
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(820.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))

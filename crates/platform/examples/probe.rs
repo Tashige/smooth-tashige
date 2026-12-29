@@ -98,6 +98,7 @@ fn main() {
             ),
             "notes" => {
                 let _tx = notify::start(std::sync::Arc::new(|e| match e {
+                    notify::Event::DiscordSignal => println!("Discord notification signal"),
                     notify::Event::Denied => println!("denied"),
                     notify::Event::All(v, new) => println!("{} notes from {:?}, new {new:?}", v.len(), v.iter().map(|n| &n.app).collect::<Vec<_>>()),
                 }));

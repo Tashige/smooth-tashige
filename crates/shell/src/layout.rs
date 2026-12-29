@@ -22,7 +22,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let hide_center = matches!(st.cfg.bar.center_mode, CenterMode::AutoHide | CenterMode::Notices)
         && !matches!(grown, Some((Island::Pill, _)))
         && st.pill_on(ctx.monitor) == crate::state::Pill::Idle;
-    let mut items: Vec<_> = order.iter().filter(|i| !hide_center || **i != Island::Pill).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    let mut items: Vec<_> = order.iter().filter(|i| !hide_center || **i != Island::Pill).map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else {
+        let width=bar::size(st,sh,*ctx,*i).0;
+        // Enlarge only the floating handle. The outgoing app row keeps its old geometry.
+        if *i==Island::Pill && st.collapsed.contains(&ctx.monitor) && st.pill_on(ctx.monitor)==crate::state::Pill::Handle {width-80.}else{width}
+    } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.

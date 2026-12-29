@@ -39,6 +39,7 @@ pub enum Key {
 
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
+pub static FULLSCREEN_FRONT: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
@@ -107,6 +108,7 @@ struct Verdict {
     mask: bool,
     key: Option<Key>,
 }
+#[derive(Clone, Copy)]
 struct On {
     win_only: bool,
     win: bool,
@@ -130,6 +132,14 @@ struct Held {
 }
 
 impl Machine {
+    // A mouse macro can deliver both events before the queued mask reaches Explorer.
+    // Preserve physical Win shortcuts and injected replays of an existing physical chord.
+    fn mouse_start(&self, injected:bool, fullscreen:bool, vk:u16, down:bool, on:&On)->bool {
+        injected && down && (fullscreen || on.win_only) && (on.win || on.win_only)
+            && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN)
+            && !self.win && !self.alt && !self.shift
+            && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize]
+    }
     /// Some releases never arrive: after Win+L they go to the lock screen, and a program
     /// running as administrator keeps its keys to itself. Without this the letters typed next
     /// would be taken for shortcuts.
@@ -257,7 +267,7 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
         // Ctrl+Esc is the standard Windows fallback for Start; Ctrl+Shift+Esc stays Task Manager.
-        if on.win && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+        if (on.win || on.win_only) && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
         }
         if on.switching && self.alt {
@@ -374,7 +384,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             p(Key::SwitchDone);
                         }
                     }
-                    let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
+                    let mut effective=on;
+                    effective.deaf |= m.mouse_start(injected,FULLSCREEN_FRONT.load(Relaxed),k.vkCode as u16,down,&effective);
+                    let v = m.step(k.vkCode as u16, down, &effective, k.time, injected);
                     if v.key == Some(Key::Native(VK_S.0, true)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
@@ -741,6 +753,32 @@ mod tests {
         m.step(ALT, true, &ALL, 0, false);
         m.agree(LWIN, Held { win: false, alt: false, shift: false, ctrl: false }, 0);
         assert_eq!(run(&mut m, &ALL, &[(LWIN, true), (LWIN, false)])[1].key, Some(Key::Win));
+    }
+    #[test]
+    fn fullscreen_mouse_win_never_reaches_explorer() {
+        for code in [LWIN,VK_RWIN.0] {
+            let mut m=Machine::default();
+            assert!(!m.mouse_start(false,true,code,true,&ALL));
+            assert!(!m.mouse_start(true,false,code,true,&ALL));
+            let mut events=vec![];
+            for down in [true,true,false] {
+                let on=On{deaf:m.mouse_start(true,true,code,down,&ALL),..ALL};
+                let action=m.step(code,down,&on,12,true);
+                assert!(action.swallow);
+                events.extend(action.key);
+            }
+            assert_eq!(events,vec![Key::Win]);
+        }
+    }
+    #[test]
+    fn mouse_start_in_game_accepts_either_mapping() {
+        let game=On {win:false,win_only:true,..ALL};
+        for sequence in [vec![LWIN],vec![VK_LCONTROL.0,VK_ESCAPE.0],vec![VK_RCONTROL.0,VK_ESCAPE.0],vec![VK_LCONTROL.0,VK_LSHIFT.0,VK_ESCAPE.0]] {
+            let mut machine=Machine::default();
+            let keys:Vec<_>=sequence.iter().map(|&k|(k,true)).chain(sequence.iter().rev().map(|&k|(k,false)))
+                .filter_map(|(k,down)| machine.step(k,down,&game,1,true).key).collect();
+            if sequence.len()==3 {assert!(keys.is_empty())}else{assert_eq!(keys,vec![Key::Win])}
+        }
     }
     #[test]
     fn ctrl_esc_opens_start() {

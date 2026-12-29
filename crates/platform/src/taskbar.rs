@@ -161,7 +161,8 @@ pub fn cover_again() {
     cover();
     ask(|| {
         if !RETURNED.load(SeqCst) && hidden() {
-            set_state(ABS_AUTOHIDE);
+            let state=unsafe {SHAppBarMessage(ABM_GETSTATE,&mut data(HWND::default()))} as u32;
+            if state & ABS_AUTOHIDE == 0 {set_state(ABS_AUTOHIDE);}
             cover();
         }
     });
@@ -271,6 +272,7 @@ impl Strip {
             d.rc = rc;
             // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+            cover();
         });
     }
 }

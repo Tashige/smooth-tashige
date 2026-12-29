@@ -40,6 +40,7 @@ pub struct Cargo {
     pub grip: (f32, f32),
     /// The part of the desktop where letting go puts it back.
     pub home: Rect,
+    pub switcher: bool,
     /// Where it goes when it is let go now, if anywhere.
     pub to: Option<Landing>,
 }
@@ -302,7 +303,13 @@ impl Overlay {
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {
-            self.strip = None;
+            // Keep the AppBar registered between clicks. Removing it and registering
+            // again wakes Explorer's native bars, even on unrelated monitors.
+            if st.collapsed.contains(&self.m.id) && st.cfg.general.replace_taskbar && st.cfg.bar.reserve_space {
+                if let Some(strip)=&self.strip {strip.set(&self.m,st.cfg.bar.edge==Edge::Top,0);}
+            } else {
+                self.strip=None;
+            }
             self.strip_at = None;
             return;
         }
@@ -312,7 +319,7 @@ impl Overlay {
     }
     /// Re-apply the reserved strip if Explorer dropped it from this screen's work area.
     pub fn check_strip(&mut self, st: &State) {
-        if self.strip.is_none() || self.strip_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if st.collapsed.contains(&self.m.id) || self.strip.is_none() || self.strip_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return;
         }
         let height = (layout::STRIP * self.scale).round() as i32;
@@ -361,8 +368,9 @@ impl Overlay {
         }
         if st.collapsed.contains(&self.m.id) && panel.is_none() && st.pill_on(self.m.id)==crate::state::Pill::Handle {
             if let Some((_,r))=places.iter_mut().find(|p|p.0==Island::Pill) {
+                r.w=views::bar::size(st,&sh,self.ctx,Island::Pill).0;
                 r.x=((self.ctx.w-r.w)*0.5).round();
-                r.y=self.ctx.h-r.h;
+                r.y=if st.cfg.bar.edge==Edge::Top {0.} else {self.ctx.h-r.h};
             }
         }
         let carried = shown.pill.filter(|p| p.0 == self.m.id).map(|p| p.1);

@@ -243,6 +243,12 @@ fn from(r: RECT) -> Rect {
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
 /// Others keep their size.
 pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
+    window_landing(h,x,y,false)
+}
+pub fn switch_landing(h:isize,x:i32,y:i32)->Option<Landing>{
+    window_landing(h,x,y,true)
+}
+fn window_landing(h:isize,x:i32,y:i32,from_switcher:bool)->Option<Landing>{
     unsafe {
         let w = hwnd(h);
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
@@ -260,12 +266,14 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
         let (old, new) = (info(was)?, info(to)?);
         let hidden = IsIconic(w).as_bool();
         let maximized = IsZoomed(w).as_bool() || hidden && p.flags.contains(WPF_RESTORETOMAXIMIZED);
+        let restore=from_switcher && maximized && was==to;
+        let maximized=maximized && !restore;
         if maximized && !hidden && was == to {
             return None;
         }
         let mut place = from(p.rcNormalPosition);
         let mut edges = [0.0; 4];
-        if !hidden && !maximized {
+        if !hidden && !maximized && !restore {
             let mut r = RECT::default();
             GetWindowRect(w, &mut r).ok()?;
             place = from(r);
@@ -487,7 +495,7 @@ pub fn native_start_in_front() -> bool {
 
 /// A late Start surface may still cover our panel after it has lost foreground.
 /// Address only Start's visible CoreWindow. Never send Escape to the foreground game.
-pub fn dismiss_native_start() {
+pub fn dismiss_native_start(overlapping:bool) {
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     for w in start_windows() {
         if !belongs_to(w, START) { continue; }
@@ -495,6 +503,11 @@ pub fn dismiss_native_start() {
             let key = WPARAM(VK_ESCAPE.0 as usize);
             let _ = PostMessageW(Some(w), WM_KEYDOWN, key, LPARAM(0x00010001));
             let _ = PostMessageW(Some(w), WM_KEYUP, key, LPARAM(0xc0010001u32 as i32 as isize));
+            // Only after the normal dismissal failed and Smooth's Start is open.
+            // Never hide the foreground game, Search, Explorer or another shell surface.
+            if overlapping && belongs_to(w,START) && IsWindowVisible(w).as_bool() {
+                let _=ShowWindowAsync(w,SW_HIDE);
+            }
         }
     }
 }
@@ -571,6 +584,7 @@ pub enum Change {
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
+    StartVisible,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
 }
@@ -608,8 +622,13 @@ pub fn watch(post: Post<Change>) {
                 MOVED.set(Some(now));
                 Change::Moved
             }
+            EVENT_OBJECT_UNCLOAKED if class(h)=="Windows.UI.Core.CoreWindow" && belongs_to(h,START) => {
+                tell(Change::List);
+                Change::StartVisible
+            }
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
+                    "Windows.UI.Core.CoreWindow" if belongs_to(h,START) => return tell(Change::StartVisible),
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,

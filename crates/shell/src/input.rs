@@ -32,6 +32,7 @@ pub enum Grab {
         y: f32,
         drag: Option<String>,
         take: Option<u64>,
+        preview: Option<isize>,
     },
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
@@ -51,6 +52,20 @@ const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+fn can_haul(slot:Slot,panel:Option<&What>,distance:f32)->bool {
+    match (slot,panel) {
+        (Slot::Sheet,Some(What::Switcher)) => distance>8.,
+        (Slot::Pop,Some(What::Windows(_))) => distance>WINDOW_DRAG,
+        _=>false
+    }
+}
+#[test]
+fn switcher_drag_keeps_clicks_and_other_panels_separate(){
+    assert!(!can_haul(Slot::Sheet,Some(&What::Switcher),5.));
+    assert!(can_haul(Slot::Sheet,Some(&What::Switcher),12.));
+    assert!(!can_haul(Slot::Sheet,Some(&What::Home),40.));
+    assert!(!can_haul(Slot::Pop,Some(&What::Switcher),30.));
+}
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -88,7 +103,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.st.collapsed.contains(&self.screens[n].m.id) || self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
@@ -127,7 +142,7 @@ impl App {
                     self.take_out(id, scale);
                 }
             }
-            Grab::Press { slot, place, x: px, y: py, drag, button, .. } => {
+            Grab::Press { slot, place, x: px, y: py, drag, button, preview, .. } => {
                 let far = (x - px).hypot(y - py);
                 if *button != Button::Left {
                     return;
@@ -158,17 +173,23 @@ impl App {
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
-                    (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
-                        let (place, px, py) = (*place, *px, *py);
-                        let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
-                        let home = self.screens[n].nest(&self.st).unwrap_or_default();
-                        self.feel(n, Slot::Pop, place, None);
+                    (Slot::Pop | Slot::Sheet, None) if can_haul(*slot,self.panel(),far) => {
+                        let (slot,place,px,py)=(*slot,*place,*px,*py);
+                        let Some((Act::Window(win),r))=self.screens[n].spot(slot,place).map(|(s,r)|(s.act.clone(),r)) else{return};
+                        if *preview!=Some(win) || !wins::exists(win) {return}
+                        let switcher=slot==Slot::Sheet;
+                        let home=if switcher {Rect::default()}else{self.screens[n].nest(&self.st).unwrap_or_default()};
+                        let grip=if switcher {
+                            let (w,h)=crate::views::widgets::PREVIEW;
+                            ((px-r.x)/r.w*w,(py-r.y)/r.h*h)
+                        }else{(px-r.x,py-r.y)};
+                        self.feel(n,slot,place,None);
                         self.close(false);
                         self.point(n, None);
                         // An earlier press does not count.
                         util::pressed(VK_ESCAPE);
                         self.grab = Grab::Window;
-                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, py - r.y), home, to: None });
+                        self.shown.cargo = Some(Cargo { win, at: self.last, grip, home, switcher, to: None });
                         self.haul();
                     }
                     _ => {}
@@ -208,7 +229,7 @@ impl App {
             s.hit(&self.st, x, y).is_some()
         };
         let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
-        c.to = if back { None } else { wins::landing(c.win, x, y) };
+        c.to = if back { None } else if c.switcher { wins::switch_landing(c.win,x,y) } else { wins::landing(c.win, x, y) };
         self.shown.cargo = Some(c);
         if self.dirty == 0 {
             // Nothing else has changed, so there is no need to look at everything.
@@ -381,7 +402,7 @@ impl App {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
-        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
+        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_) | Act::Slide(_)) {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
@@ -408,7 +429,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take, preview: match spot.act {Act::Window(w)=>Some(w), _=>None} }
             }
         };
     }
@@ -553,6 +574,9 @@ impl App {
         self.slide_to(s, v.clamp(0.0, 1.0));
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
+        if self.panel()==Some(&What::Home) && matches!(s,Slide::Spotifast | Slide::App(_) | Slide::Volume) {
+            self.volume_touch=Some(std::time::Instant::now());
+        }
         match s {
             Slide::Volume => {
                 if self.st.sound.muted && v > 0.0 {
@@ -1141,6 +1165,7 @@ impl App {
                 self.st.sound.muted ^= true;
                 self.volume_shown();
             }
+            Key::Switch(_) | Key::SwitchDone if matches!(self.grab,Grab::Window) => {}
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
