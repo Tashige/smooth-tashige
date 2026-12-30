@@ -1,4 +1,4 @@
-//! Optional transition, packaged only in the 0.7.15 distribution.
+//! Optional transition, packaged only in the distributions put together by hand (0.7.15, 0.7.16).
 use crate::{guard, install, win};
 use smooth_platform::{apps, util};
 use std::{
@@ -16,9 +16,10 @@ use windows::{
 const PAYLOAD: &[u8] = include_bytes!("../../../pilune.exe");
 fn message(text: &str, ask: bool) -> bool {
     let style = if ask { MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION } else { MB_OK | MB_ICONINFORMATION };
-    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Smooth 0.7.15 · Pilune"), style) == IDYES }
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Smooth 0.7.16 · Pilune"), style) == IDYES }
 }
 fn marker() -> PathBuf {
+    // The same name as in 0.7.15: who has answered is not asked again.
     util::data_dir().join("pilune-offered-715")
 }
 pub fn offer() {
@@ -47,6 +48,7 @@ fn extract(to: &Path) -> io::Result<()> {
 }
 fn install_pilune() -> io::Result<()> {
     let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?);
+    // Stays the same in every version: the updater of Pilune Tashige looks here.
     let dir = root.join("Programs").join("Pilune-Tashige-715");
     let exe = dir.join("pilune.exe");
     if root.join("Programs/Pilune/pilune.exe").exists() || PathBuf::from(std::env::var_os("APPDATA").ok_or(io::ErrorKind::NotFound)?).join("Pilune/config.toml").exists() {

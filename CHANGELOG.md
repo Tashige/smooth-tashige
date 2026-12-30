@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.16
+
+- El cambio opcional a Pilune Tashige ahora instala Pilune 0.7.16. Si ya respondiste a esa pregunta, no vuelve a salir. Smooth sigue igual.
+- Pilune avisa en la isla cuando hay una versión nueva en GitHub. No descarga ni instala nada solo.
+- Iconos de la barra más nítidos en Pilune, y la hora y la fecha se leen mejor.
+- Si ya usas Pilune Tashige 0.7.15, descarga Pilune-Tashige.zip y abre Actualizar.cmd.
+
 ## 0.7.15
 
 Optional switch to Pilune Tashige with music player filtering. Choose No to keep Smooth.
