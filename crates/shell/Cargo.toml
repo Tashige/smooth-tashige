@@ -27,3 +27,6 @@ pinyin = { version = "=0.11.0", default-features = false, features = ["with_tone
 
 [build-dependencies]
 winresource = "0.1"
+
+[features]
+pilune = []

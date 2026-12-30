@@ -118,3 +118,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(feature = "pilune")]
+pub fn standard_startup_only(dir: &Path) -> bool {
+    links(dir, &exe()) == [dir.join(LINK)]
+}

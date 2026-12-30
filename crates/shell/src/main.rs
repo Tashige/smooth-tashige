@@ -8,6 +8,8 @@ mod guard;
 mod icons;
 mod input;
 mod install;
+#[cfg(feature = "pilune")]
+mod pilune;
 mod jobs;
 mod layout;
 mod lyrics;
@@ -57,6 +59,8 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
+        #[cfg(feature = "pilune")]
+        "--pilune" => pilune::prompt(),
         "" | "--try" => run(first == "--try"),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
@@ -102,6 +106,8 @@ fn run(trial: bool) {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
         guard::start();
+        #[cfg(feature = "pilune")]
+        if !how.hands_off { pilune::offer(); }
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
