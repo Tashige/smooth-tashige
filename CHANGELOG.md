@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.17
+
+- El cambio opcional a Pilune Tashige ahora instala Pilune 0.7.17. Si ya respondiste a esa pregunta, no vuelve a salir. Smooth sigue igual.
+- Pilune: islas nuevas en los monitores secundarios, con controles de música, temporizador, notificaciones y micrófono de Discord.
+- Pilune: textos e iconos de la barra más nítidos. Los iconos grandes ya no se cortan por arriba.
+- Si ya usas Pilune Tashige, descarga Pilune-Tashige.zip y abre Actualizar.cmd.
+
 ## 0.7.16
 
 - El cambio opcional a Pilune Tashige ahora instala Pilune 0.7.16. Si ya respondiste a esa pregunta, no vuelve a salir. Smooth sigue igual.
