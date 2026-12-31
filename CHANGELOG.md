@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.18
+
+- El cambio opcional a Pilune Tashige ahora instala Pilune 0.7.18. Si ya respondiste a esa pregunta, no vuelve a salir. Smooth sigue igual.
+- Pilune: las próximas versiones se instalan con un clic desde el aviso de la isla. Si la nueva no abre, regresa la anterior.
+- Si ya usas Pilune Tashige, descarga Pilune-Tashige.zip y abre Actualizar.cmd una última vez.
+
 ## 0.7.17
 
 - El cambio opcional a Pilune Tashige ahora instala Pilune 0.7.17. Si ya respondiste a esa pregunta, no vuelve a salir. Smooth sigue igual.

@@ -1,4 +1,4 @@
-//! Optional transition, packaged only in the distributions put together by hand (0.7.15 to 0.7.17).
+//! Optional transition, packaged only in the distributions put together by hand (0.7.15 to 0.7.18).
 use crate::{guard, install, win};
 use smooth_platform::{apps, util};
 use std::{
@@ -16,7 +16,7 @@ use windows::{
 const PAYLOAD: &[u8] = include_bytes!("../../../pilune.exe");
 fn message(text: &str, ask: bool) -> bool {
     let style = if ask { MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION } else { MB_OK | MB_ICONINFORMATION };
-    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Smooth 0.7.17 · Pilune"), style) == IDYES }
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Smooth 0.7.18 · Pilune"), style) == IDYES }
 }
 fn marker() -> PathBuf {
     // The same name as in 0.7.15: who has answered is not asked again.
